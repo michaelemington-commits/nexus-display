@@ -116,7 +116,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8.3"));
+    left.appendChild(el("span", { class: "ver" }, "8.4"));
     status.appendChild(left);
     var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
     status.appendChild(parked);
@@ -363,24 +363,24 @@
     radar.appendChild(el("div", { id: "radar-base" }));
     radar.appendChild(el("div", { id: "radar-over" }));
     radar.appendChild(el("div", { class: "loc-dot" }));
-    body.appendChild(radar);
     var controls = el("div", { class: "radar-controls" });
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-prev" }, "Prev"));
     controls.appendChild(el("button", { class: "btn", id: "radar-loop", type: "button", "data-action": "radar-loop" }, state.radarPlaying ? "Pause" : "Play"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-next" }, "Next"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-out" }, "−"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-in" }, "+"));
-    controls.appendChild(el("span", { id: "radar-age" }, radarAgeText()));
-    body.appendChild(controls);
-    var attrib = el("p", { class: "attrib" });
-    attrib.appendChild(document.createTextNode("Weather data by "));
-    attrib.appendChild(el("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noopener noreferrer" }, "Open-Meteo.com"));
-    attrib.appendChild(document.createTextNode(". Radar by "));
+    var labels = el("span", { class: "radar-labels" });
+    labels.appendChild(el("span", { id: "radar-age" }, radarAgeText()));
+    labels.appendChild(el("span", { id: "radar-frame" }, frameClockText()));
+    controls.appendChild(labels);
+    radar.appendChild(controls);
+    var attrib = el("p", { class: "attrib wx-attrib" });
+    attrib.appendChild(document.createTextNode("Open-Meteo · "));
     attrib.appendChild(el("a", { href: "https://www.rainviewer.com/", target: "_blank", rel: "noopener noreferrer" }, "RainViewer"));
-    attrib.appendChild(document.createTextNode(". Map © "));
-    attrib.appendChild(el("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "OpenStreetMap contributors"));
-    attrib.appendChild(document.createTextNode("."));
-    body.appendChild(attrib);
+    attrib.appendChild(document.createTextNode(" · © "));
+    attrib.appendChild(el("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "OpenStreetMap"));
+    radar.appendChild(attrib);
+    body.appendChild(radar);
     view.appendChild(body);
     stage.appendChild(view);
     layoutRadar();
@@ -843,12 +843,19 @@
     return !!(frame && frame.path && frame.path.indexOf("/nowcast/") !== -1);
   }
   function radarAgeText() {
-    var frame = shownFrame();
+    var frame = newestPast();
+    var shown = document.getElementById("radar-frame");
+    if (shown) shown.textContent = frameClockText();
     if (!frame || !frame.time) return "Radar loading";
-    var mins = Math.round((Date.now() / 1000 - frame.time) / 60);
-    var kind = isNowcast(frame) ? "Nowcast" : "Radar";
-    if (mins <= 0) return kind + " updated just now";
-    return kind + " updated " + mins + " min ago";
+    var mins = Math.max(0, Math.round((Date.now() / 1000 - frame.time) / 60));
+    if (mins <= 0) return "Radar updated just now";
+    return "Radar updated " + mins + " min ago";
+  }
+  function frameClockText() {
+    var frame = shownFrame();
+    if (!frame || !frame.time) return "";
+    var clock = new Date(frame.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return (isNowcast(frame) ? "Nowcast " : "Showing ") + clock;
   }
   function loopFrames() {
     var past = (state.radar && state.radar.past) || [];
@@ -878,6 +885,8 @@
     maryland: [37.9, 39.7, -79.5, -75.0],
     massachusetts: [41.2, 42.9, -73.5, -69.9],
     michigan: [41.7, 48.3, -90.4, -82.4],
+    "michigan lp": [41.70, 45.82, -86.85, -82.41],
+    "michigan up": [45.80, 48.30, -90.42, -83.80],
     minnesota: [43.5, 49.4, -97.2, -89.5],
     mississippi: [30.2, 35.0, -91.7, -88.1],
     missouri: [36.0, 40.6, -95.8, -89.1],
@@ -911,28 +920,48 @@
   function stateBox(place) {
     if (!place) return null;
     var key = String(place.admin || "").toLowerCase();
-    if (STATE_BOX[key]) return STATE_BOX[key];
-    if (place.name === "Kalkaska") return STATE_BOX.michigan;
-    return null;
+    if (key === "michigan" || place.name === "Kalkaska") {
+      if (typeof place.lat === "number" && place.lat >= 45.85) return STATE_BOX["michigan up"];
+      return STATE_BOX["michigan lp"];
+    }
+    return STATE_BOX[key] || null;
+  }
+  function zoomToFit(box, w, h) {
+    var lo = 3;
+    var hi = 8;
+    var best = 4;
+    for (var i = 0; i < 22; i++) {
+      var mid = (lo + hi) / 2;
+      var pw = Math.abs(lonToX(box[3], mid) - lonToX(box[2], mid)) * 256;
+      var ph = Math.abs(latToY(box[0], mid) - latToY(box[1], mid)) * 256;
+      if (pw <= w && ph <= h) { best = mid; lo = mid; }
+      else hi = mid;
+    }
+    var snap = Math.round(best * 4) / 4;
+    var pw2 = Math.abs(lonToX(box[3], snap) - lonToX(box[2], snap)) * 256;
+    var ph2 = Math.abs(latToY(box[0], snap) - latToY(box[1], snap)) * 256;
+    if (pw2 > w || ph2 > h) snap = Math.floor(best * 4) / 4;
+    if (snap < 4) snap = 4;
+    if (snap > 7.75) snap = 7.75;
+    return snap;
+  }
+  function inLowerPeninsula(place) {
+    var key = String(place.admin || "").toLowerCase();
+    if (key !== "michigan" && place.name !== "Kalkaska") return false;
+    return !(typeof place.lat === "number" && place.lat >= 45.85);
   }
   function mapFocus(w, h) {
     var box = stateBox(state.place);
-    var lat = box ? (box[0] + box[1]) / 2 : state.place.lat;
-    var lon = box ? (box[2] + box[3]) / 2 : state.place.lon;
-    if (state.zoomOverride) return { z: state.zoomOverride, lat: lat, lon: lon };
-    if (!box) return { z: 7, lat: state.place.lat, lon: state.place.lon };
-    var best = 4;
-    for (var z = 4; z <= 7; z++) {
-      var pw = Math.abs(lonToX(box[3], z) - lonToX(box[2], z)) * 256;
-      var ph = Math.abs(latToY(box[0], z) - latToY(box[1], z)) * 256;
-      if (pw <= w - 8 && ph <= h - 8) best = z;
-    }
-    return { z: best, lat: lat, lon: lon };
+    var z = state.zoomOverride != null ? state.zoomOverride : (box ? zoomToFit(box, w, h) : 7);
+    var onUser = state.place && inLowerPeninsula(state.place);
+    var lat = onUser ? state.place.lat : (box ? (box[0] + box[1]) / 2 : state.place.lat);
+    var lon = onUser ? state.place.lon : (box ? (box[2] + box[3]) / 2 : state.place.lon);
+    return { z: z, lat: lat, lon: lon };
   }
   function nudgeZoom(dir) {
-    var box = document.getElementById("radar");
-    var focus = mapFocus(box ? box.clientWidth : 800, box ? box.clientHeight : 280);
-    state.zoomOverride = Math.max(4, Math.min(7, focus.z + dir));
+    var boxEl = document.getElementById("radar");
+    var focus = mapFocus(boxEl ? boxEl.clientWidth : 1100, boxEl ? boxEl.clientHeight : 420);
+    state.zoomOverride = Math.max(4, Math.min(8, Math.round((focus.z + dir * 0.25) * 4) / 4));
     layoutRadar();
   }
   function loadRadar() {
@@ -1024,24 +1053,24 @@
     if (w < 40 || h < 40) return;
     var focus = mapFocus(w, h);
     var z = focus.z;
-    var span = Math.pow(2, z);
-    var cx = lonToX(focus.lon, z);
-    var cy = latToY(focus.lat, z);
-    var originX = cx * 256 - w / 2;
-    var originY = cy * 256 - h / 2;
-    var x0 = Math.floor(originX / 256);
-    var y0 = Math.floor(originY / 256);
-    var x1 = Math.floor((originX + w - 1) / 256);
-    var y1 = Math.floor((originY + h - 1) / 256);
-    paintTiles(document.getElementById("radar-base"), false, z, span, x0, x1, y0, y1, originX, originY);
-    paintTiles(document.getElementById("radar-over"), true, z, span, x0, x1, y0, y1, originX, originY);
+    var tz = Math.max(0, Math.min(7, Math.round(z)));
+    var tilePx = 256 * Math.pow(2, z - tz);
+    var span = Math.pow(2, tz);
+    var originX = lonToX(focus.lon, z) * 256 - w / 2;
+    var originY = latToY(focus.lat, z) * 256 - h / 2;
+    var x0 = Math.floor(originX / tilePx);
+    var y0 = Math.floor(originY / tilePx);
+    var x1 = Math.floor((originX + w - 1) / tilePx);
+    var y1 = Math.floor((originY + h - 1) / tilePx);
+    paintTiles(document.getElementById("radar-base"), false, tz, span, tilePx, x0, x1, y0, y1, originX, originY);
+    paintTiles(document.getElementById("radar-over"), true, tz, span, tilePx, x0, x1, y0, y1, originX, originY);
     var dot = box.querySelector(".loc-dot");
     if (dot) {
-      dot.style.left = Math.round(lonToX(state.place.lon, z) * 256 - originX) + "px";
-      dot.style.top = Math.round(latToY(state.place.lat, z) * 256 - originY) + "px";
+      dot.style.left = Math.round(lonToX(state.place.lon, focus.z) * 256 - originX) + "px";
+      dot.style.top = Math.round(latToY(state.place.lat, focus.z) * 256 - originY) + "px";
     }
   }
-  function paintTiles(layer, radarOn, z, span, x0, x1, y0, y1, originX, originY) {
+  function paintTiles(layer, radarOn, tz, span, tilePx, x0, x1, y0, y1, originX, originY) {
     if (!layer) return;
     clear(layer);
     var frame = radarOn ? shownFrame() : null;
@@ -1050,14 +1079,14 @@
         var img = document.createElement("img");
         img.alt = "";
         img.style.position = "absolute";
-        img.style.width = "256px";
-        img.style.height = "256px";
-        img.style.left = Math.round(x * 256 - originX) + "px";
-        img.style.top = Math.round(y * 256 - originY) + "px";
+        img.style.width = tilePx + "px";
+        img.style.height = tilePx + "px";
+        img.style.left = Math.round(x * tilePx - originX) + "px";
+        img.style.top = Math.round(y * tilePx - originY) + "px";
         var xx = ((x % span) + span) % span;
-        if (y >= 0 && y < span && !radarOn) img.src = "https://tile.openstreetmap.org/" + z + "/" + xx + "/" + y + ".png";
+        if (y >= 0 && y < span && !radarOn) img.src = "https://tile.openstreetmap.org/" + tz + "/" + xx + "/" + y + ".png";
         if (y >= 0 && y < span && radarOn && frame && state.radar) {
-          img.src = state.radar.host + frame.path + "/256/" + z + "/" + xx + "/" + y + "/2/1_1.png";
+          img.src = state.radar.host + frame.path + "/256/" + tz + "/" + xx + "/" + y + "/2/1_1.png";
           img.style.opacity = "0.75";
         }
         layer.appendChild(img);
