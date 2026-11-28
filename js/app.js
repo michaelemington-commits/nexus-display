@@ -31,8 +31,9 @@
     locToken: 0,
     radar: null,
     radarIndex: -1,
-    radarLoop: false,
+    radarPlaying: true,
     radarZoom: 7,
+    zoomOverride: null,
     loopTimer: null,
     ox: 0,
     oy: 0,
@@ -115,7 +116,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8.2"));
+    left.appendChild(el("span", { class: "ver" }, "8.3"));
     status.appendChild(left);
     var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
     status.appendChild(parked);
@@ -179,9 +180,8 @@
       return;
     }
     if (action === "use-location") { useMyLocation(); return; }
-    if (action === "zoom-in") { state.radarZoom = Math.min(7, state.radarZoom + 1); layoutRadar(); return; }
-    if (action === "zoom-out") { state.radarZoom = Math.max(5, state.radarZoom - 1); layoutRadar(); return; }
-    if (action === "radar-loop") { setRadarLoop(!state.radarLoop); return; }
+    if (action === "zoom-in" || action === "zoom-out") { nudgeZoom(action === "zoom-in" ? 1 : -1); return; }
+    if (action === "radar-loop") { setRadarLoop(!state.radarPlaying); return; }
     if (action === "radar-prev") { stepRadar(-1); return; }
     if (action === "radar-next") { stepRadar(1); return; }
     if (action === "feed") {
@@ -366,7 +366,7 @@
     body.appendChild(radar);
     var controls = el("div", { class: "radar-controls" });
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-prev" }, "Prev"));
-    controls.appendChild(el("button", { class: "btn", id: "radar-loop", type: "button", "data-action": "radar-loop" }, state.radarLoop ? "Stop loop" : "Loop"));
+    controls.appendChild(el("button", { class: "btn", id: "radar-loop", type: "button", "data-action": "radar-loop" }, state.radarPlaying ? "Pause" : "Play"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-next" }, "Next"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-out" }, "−"));
     controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-in" }, "+"));
@@ -504,7 +504,7 @@
     state.locMode = "manual";
     state.place = { name: p.name, admin: p.admin1 || "", country: p.country || "", lat: p.latitude, lon: p.longitude };
     state.places = [];
-    state.radarZoom = 7;
+    state.zoomOverride = null;
     try { storeSet("nexus8.override", JSON.stringify(state.place)); } catch (e) {}
     loadForecast();
   }
@@ -796,6 +796,7 @@
       if (token !== state.locToken || state.locMode === "manual") return;
       var lat = pos.coords.latitude;
       var lon = pos.coords.longitude;
+      state.zoomOverride = null;
       state.place = { name: "Current location", admin: "", country: "", lat: lat, lon: lon };
       loadForecast();
       reverseName(lat, lon, token);
@@ -805,6 +806,7 @@
   }
   function useKalkaska(token) {
     if (token !== state.locToken || state.locMode === "manual") return;
+    state.zoomOverride = null;
     state.place = { name: KALKASKA.name, admin: KALKASKA.admin, country: KALKASKA.country, lat: KALKASKA.lat, lon: KALKASKA.lon };
     loadForecast();
   }
@@ -853,55 +855,159 @@
     var nowcast = (state.radar && state.radar.nowcast) || [];
     return past.slice(-6).concat(nowcast);
   }
+  var STATE_BOX = {
+    alabama: [30.2, 35.0, -88.5, -84.9],
+    alaska: [54.5, 71.4, -168.0, -130.0],
+    arizona: [31.3, 37.0, -114.8, -109.0],
+    arkansas: [33.0, 36.5, -94.6, -89.6],
+    california: [32.5, 42.0, -124.5, -114.1],
+    colorado: [37.0, 41.0, -109.1, -102.0],
+    connecticut: [41.0, 42.1, -73.7, -71.8],
+    delaware: [38.5, 39.8, -75.8, -75.0],
+    florida: [24.5, 31.0, -87.6, -80.0],
+    georgia: [30.4, 35.0, -85.6, -80.8],
+    hawaii: [18.9, 22.2, -160.3, -154.8],
+    idaho: [42.0, 49.0, -117.2, -111.0],
+    illinois: [37.0, 42.5, -91.5, -87.5],
+    indiana: [37.8, 41.8, -88.1, -84.8],
+    iowa: [40.4, 43.5, -96.6, -90.1],
+    kansas: [37.0, 40.0, -102.1, -94.6],
+    kentucky: [36.5, 39.1, -89.6, -81.9],
+    louisiana: [28.9, 33.0, -94.0, -88.8],
+    maine: [43.1, 47.5, -71.1, -66.9],
+    maryland: [37.9, 39.7, -79.5, -75.0],
+    massachusetts: [41.2, 42.9, -73.5, -69.9],
+    michigan: [41.7, 48.3, -90.4, -82.4],
+    minnesota: [43.5, 49.4, -97.2, -89.5],
+    mississippi: [30.2, 35.0, -91.7, -88.1],
+    missouri: [36.0, 40.6, -95.8, -89.1],
+    montana: [44.4, 49.0, -116.1, -104.0],
+    nebraska: [40.0, 43.0, -104.1, -95.3],
+    nevada: [35.0, 42.0, -120.0, -114.0],
+    "new hampshire": [42.7, 45.3, -72.6, -70.6],
+    "new jersey": [38.9, 41.4, -75.6, -73.9],
+    "new mexico": [31.3, 37.0, -109.1, -103.0],
+    "new york": [40.5, 45.0, -79.8, -71.9],
+    "north carolina": [33.8, 36.6, -84.3, -75.5],
+    "north dakota": [45.9, 49.0, -104.1, -96.6],
+    ohio: [38.4, 42.0, -84.8, -80.5],
+    oklahoma: [33.6, 37.0, -103.0, -94.4],
+    oregon: [42.0, 46.3, -124.6, -116.5],
+    pennsylvania: [39.7, 42.3, -80.5, -74.7],
+    "rhode island": [41.1, 42.0, -71.9, -71.1],
+    "south carolina": [32.0, 35.2, -83.4, -78.5],
+    "south dakota": [42.5, 45.9, -104.1, -96.4],
+    tennessee: [35.0, 36.7, -90.3, -81.6],
+    texas: [25.8, 36.5, -106.6, -93.5],
+    utah: [37.0, 42.0, -114.1, -109.0],
+    vermont: [42.7, 45.0, -73.4, -71.5],
+    virginia: [36.5, 39.5, -83.7, -75.2],
+    washington: [45.5, 49.0, -124.8, -116.9],
+    "west virginia": [37.2, 40.6, -82.6, -77.7],
+    wisconsin: [42.5, 47.1, -92.9, -86.8],
+    wyoming: [41.0, 45.0, -111.1, -104.1],
+    "district of columbia": [38.8, 39.0, -77.1, -76.9]
+  };
+  function stateBox(place) {
+    if (!place) return null;
+    var key = String(place.admin || "").toLowerCase();
+    if (STATE_BOX[key]) return STATE_BOX[key];
+    if (place.name === "Kalkaska") return STATE_BOX.michigan;
+    return null;
+  }
+  function mapFocus(w, h) {
+    var box = stateBox(state.place);
+    var lat = box ? (box[0] + box[1]) / 2 : state.place.lat;
+    var lon = box ? (box[2] + box[3]) / 2 : state.place.lon;
+    if (state.zoomOverride) return { z: state.zoomOverride, lat: lat, lon: lon };
+    if (!box) return { z: 7, lat: state.place.lat, lon: state.place.lon };
+    var best = 4;
+    for (var z = 4; z <= 7; z++) {
+      var pw = Math.abs(lonToX(box[3], z) - lonToX(box[2], z)) * 256;
+      var ph = Math.abs(latToY(box[0], z) - latToY(box[1], z)) * 256;
+      if (pw <= w - 8 && ph <= h - 8) best = z;
+    }
+    return { z: best, lat: lat, lon: lon };
+  }
+  function nudgeZoom(dir) {
+    var box = document.getElementById("radar");
+    var focus = mapFocus(box ? box.clientWidth : 800, box ? box.clientHeight : 280);
+    state.zoomOverride = Math.max(4, Math.min(7, focus.z + dir));
+    layoutRadar();
+  }
   function loadRadar() {
     fetch("https://api.rainviewer.com/public/weather-maps.json")
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
-        var past = (data.radar && data.radar.past) || [];
-        var prev = newestPast();
-        state.radar = { host: data.host || "https://tilecache.rainviewer.com", past: past, nowcast: (data.radar && data.radar.nowcast) || [] };
-        var next = newestPast();
-        if (!state.radarLoop && next && (!prev || next.time !== prev.time)) state.radarIndex = -1;
+        state.radar = {
+          host: data.host || "https://tilecache.rainviewer.com",
+          past: (data.radar && data.radar.past) || [],
+          nowcast: (data.radar && data.radar.nowcast) || []
+        };
+        if (state.radarIndex >= allFrames().length) state.radarIndex = -1;
         var age = document.getElementById("radar-age");
         if (age) age.textContent = radarAgeText();
-        layoutRadar();
+        if (state.radarPlaying && !state.loopTimer) {
+          var seq = loopFrames();
+          if (seq.length) state.radarIndex = allFrames().indexOf(seq[0]);
+          layoutRadar();
+          armPlayback(shownFrame() === newestPast() ? 1400 : 480);
+        } else layoutRadar();
       })
       .catch(function () {});
   }
-  function setRadarLoop(on) {
-    state.radarLoop = on;
-    if (state.loopTimer) clearInterval(state.loopTimer);
-    state.loopTimer = null;
+  function syncPlayButton() {
     var btn = document.getElementById("radar-loop");
-    if (btn) btn.textContent = on ? "Stop loop" : "Loop";
+    if (btn) btn.textContent = state.radarPlaying ? "Pause" : "Play";
+  }
+  function armPlayback(delay) {
+    if (state.loopTimer) clearTimeout(state.loopTimer);
+    state.loopTimer = null;
+    if (!state.radarPlaying) return;
+    state.loopTimer = setTimeout(stepPlayback, delay);
+  }
+  function stepPlayback() {
+    state.loopTimer = null;
+    if (!state.radarPlaying) return;
+    var frames = loopFrames();
+    if (frames.length < 2) return;
+    var all = allFrames();
+    var current = shownFrame();
+    var at = -1;
+    for (var i = 0; i < frames.length; i++) if (frames[i] === current) at = i;
+    var nxt = frames[(at + 1) % frames.length];
+    state.radarIndex = all.indexOf(nxt);
+    var age = document.getElementById("radar-age");
+    if (age) age.textContent = radarAgeText();
+    layoutRadar();
+    var dwell = 480;
+    if (nxt === newestPast()) dwell = 1400;
+    else if (at === frames.length - 1) dwell = 900;
+    armPlayback(dwell);
+  }
+  function setRadarLoop(on) {
+    state.radarPlaying = on;
+    if (state.loopTimer) clearTimeout(state.loopTimer);
+    state.loopTimer = null;
+    syncPlayButton();
     if (!on) {
-      state.radarIndex = -1;
       var age = document.getElementById("radar-age");
       if (age) age.textContent = radarAgeText();
       layoutRadar();
       return;
     }
     var seq = loopFrames();
-    state.radarIndex = seq.length ? allFrames().indexOf(seq[0]) : -1;
-    state.loopTimer = setInterval(function () {
-      var frames = loopFrames();
-      if (!frames.length) return;
-      var all = allFrames();
-      var current = shownFrame();
-      var at = 0;
-      for (var i = 0; i < frames.length; i++) if (frames[i] === current) at = i;
-      var nxt = frames[(at + 1) % frames.length];
-      state.radarIndex = all.indexOf(nxt);
-      var age = document.getElementById("radar-age");
-      if (age) age.textContent = radarAgeText();
-      layoutRadar();
-    }, 800);
+    if (seq.length) state.radarIndex = allFrames().indexOf(seq[0]);
     layoutRadar();
+    armPlayback(480);
   }
   function stepRadar(dir) {
     var all = allFrames();
     if (!all.length) return;
-    if (state.radarLoop) setRadarLoop(false);
+    state.radarPlaying = false;
+    if (state.loopTimer) clearTimeout(state.loopTimer);
+    state.loopTimer = null;
+    syncPlayButton();
     var frame = shownFrame();
     var i = 0;
     for (var n = 0; n < all.length; n++) if (all[n] === frame) i = n;
@@ -916,10 +1022,11 @@
     var w = box.clientWidth;
     var h = box.clientHeight;
     if (w < 40 || h < 40) return;
-    var z = state.radarZoom;
+    var focus = mapFocus(w, h);
+    var z = focus.z;
     var span = Math.pow(2, z);
-    var cx = lonToX(state.place.lon, z);
-    var cy = latToY(state.place.lat, z);
+    var cx = lonToX(focus.lon, z);
+    var cy = latToY(focus.lat, z);
     var originX = cx * 256 - w / 2;
     var originY = cy * 256 - h / 2;
     var x0 = Math.floor(originX / 256);
@@ -928,6 +1035,11 @@
     var y1 = Math.floor((originY + h - 1) / 256);
     paintTiles(document.getElementById("radar-base"), false, z, span, x0, x1, y0, y1, originX, originY);
     paintTiles(document.getElementById("radar-over"), true, z, span, x0, x1, y0, y1, originX, originY);
+    var dot = box.querySelector(".loc-dot");
+    if (dot) {
+      dot.style.left = Math.round(lonToX(state.place.lon, z) * 256 - originX) + "px";
+      dot.style.top = Math.round(latToY(state.place.lat, z) * 256 - originY) + "px";
+    }
   }
   function paintTiles(layer, radarOn, z, span, x0, x1, y0, y1, originX, originY) {
     if (!layer) return;

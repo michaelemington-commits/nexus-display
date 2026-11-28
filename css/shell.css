@@ -58,7 +58,7 @@ textarea { min-height: 160px; resize: vertical; }
 .wx-now .meta { margin: 0; }
 .radar { position: relative; flex: 1; min-height: 180px; overflow: hidden; border-radius: 16px; background: #111; }
 #radar-base, #radar-over { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
-.loc-dot { position: absolute; z-index: 3; left: 50%; top: 50%; width: 16px; height: 16px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; border: 3px solid #111; }
+.loc-dot { position: absolute; z-index: 3; width: 16px; height: 16px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; border: 3px solid #111; }
 .radar-controls { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; flex-wrap: wrap; }
 #radar-age { font-size: 18px; }
 .wx-form .field { flex: 1; }
