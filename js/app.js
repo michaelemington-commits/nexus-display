@@ -116,7 +116,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8.4"));
+    left.appendChild(el("span", { class: "ver" }, "8.5"));
     status.appendChild(left);
     var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
     status.appendChild(parked);
@@ -1078,11 +1078,15 @@
       for (var x = x0; x <= x1; x++) {
         var img = document.createElement("img");
         img.alt = "";
+        var left = Math.round(x * tilePx - originX);
+        var top = Math.round(y * tilePx - originY);
+        var right = Math.round((x + 1) * tilePx - originX);
+        var bottom = Math.round((y + 1) * tilePx - originY);
         img.style.position = "absolute";
-        img.style.width = tilePx + "px";
-        img.style.height = tilePx + "px";
-        img.style.left = Math.round(x * tilePx - originX) + "px";
-        img.style.top = Math.round(y * tilePx - originY) + "px";
+        img.style.left = left + "px";
+        img.style.top = top + "px";
+        img.style.width = (right - left) + "px";
+        img.style.height = (bottom - top) + "px";
         var xx = ((x % span) + span) % span;
         if (y >= 0 && y < span && !radarOn) img.src = "https://tile.openstreetmap.org/" + tz + "/" + xx + "/" + y + ".png";
         if (y >= 0 && y < span && radarOn && frame && state.radar) {
