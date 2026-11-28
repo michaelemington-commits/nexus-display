@@ -7,7 +7,12 @@ async function fits(page, height) {
   const dock = await page.locator("#dock").boundingBox();
   expect(dock.y + dock.height).toBeLessThanOrEqual(height + 1);
   expect(dock.y).toBeGreaterThan(height * 0.7);
-  await expect(page.locator(".tile")).toHaveCount(4);
+  expect(dock.height).toBeGreaterThanOrEqual(56);
+  for (const sel of ["#clock", "#wx-home", "#message-card", "#headlines"]) {
+    const piece = await page.locator(sel).boundingBox();
+    expect(piece, sel).toBeTruthy();
+    expect(piece.y + piece.height).toBeLessThanOrEqual(dock.y + 1);
+  }
   const box = await page.evaluate(() => ({
     sw: document.documentElement.scrollWidth,
     cw: document.documentElement.clientWidth
@@ -21,13 +26,14 @@ test("home fits the partial and full Tesla window", async ({ page }) => {
   await fits(page, 1920);
   await page.screenshot({ path: "/opt/cursor/artifacts/nexus-home-full.png" });
   await fits(page, 900);
+  await fits(page, 700);
 });
 
 test("apps, notes, and the message panel", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 1152 });
   await page.goto("/");
   await expect(page.locator("#feed-label")).toHaveText("Live", { timeout: 8000 });
-  await page.locator(".tile", { hasText: "Signal" }).click();
+  await page.locator("#message-card").click();
   await expect(page.locator("#panel")).toContainText("NEXUS 8 is on the display");
   await page.screenshot({ path: "/opt/cursor/artifacts/nexus-notifications.png" });
   await page.getByRole("button", { name: "Close" }).click();

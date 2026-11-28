@@ -110,7 +110,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8"));
+    left.appendChild(el("span", { class: "ver" }, "8.1"));
     status.appendChild(left);
     var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
     status.appendChild(parked);
@@ -119,7 +119,6 @@
     feed.appendChild(el("span", { id: "feed-label" }, "Connecting"));
     status.appendChild(feed);
     var right = el("div", { style: "display:flex;align-items:center;gap:4px" });
-    right.appendChild(el("span", { class: "clock", id: "clock" }, ""));
     var bell = el("button", { class: "bell", id: "bell", type: "button", "data-action": "panel", "aria-label": "Notifications" });
     bell.appendChild(icon("bell"));
     bell.appendChild(el("span", { class: "badge", id: "bell-badge", hidden: "hidden" }));
@@ -241,31 +240,46 @@
   }
   function renderHome() {
     var home = el("div", { class: "home" });
-    var greet = el("div", { class: "greet" });
-    var h = new Date().getHours();
-    var hello = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-    greet.appendChild(el("h1", null, hello));
-    greet.appendChild(el("p", null, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })));
-    home.appendChild(greet);
-    var tiles = el("div", { class: "tiles" });
-    tiles.appendChild(appTile("weather", "Weather", "Forecast and map", "weather"));
-    tiles.appendChild(appTile("briefing", "Briefing", "Public headlines", "briefing"));
-    tiles.appendChild(appTile("notes", "Notes", "Saved in this browser", "notes"));
-    var signal = el("button", { class: "tile", type: "button", "data-action": "panel" });
-    signal.appendChild(icon("bell"));
-    signal.appendChild(el("span", { class: "tile-title" }, "Signal"));
-    var sub = state.feed ? clip(state.feed.message, 80) : "Remote message";
-    signal.appendChild(el("small", { id: "signal-sub" }, sub));
-    tiles.appendChild(signal);
-    home.appendChild(tiles);
+    var hero = el("div", { class: "hero" });
+    var timeCard = el("div", { class: "card hero-time" });
+    timeCard.appendChild(el("div", { class: "clock-xl", id: "clock" }, ""));
+    timeCard.appendChild(el("div", { class: "date-line" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })));
+    hero.appendChild(timeCard);
+    var wx = el("button", { class: "card hero-wx", id: "wx-home", type: "button", "data-go": "weather" });
+    if (state.wx && state.wx.current) {
+      wx.appendChild(el("div", { class: "temp-hero" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
+      wx.appendChild(el("div", { class: "wx-sub" }, placeLabel(state.place) + " · " + sky(state.wx.current.weather_code)));
+    } else if (state.wxBusy) {
+      wx.appendChild(el("div", { class: "temp-hero" }, "…"));
+      wx.appendChild(el("div", { class: "wx-sub" }, "Loading weather"));
+    } else {
+      wx.appendChild(el("div", { class: "temp-hero" }, "—"));
+      wx.appendChild(el("div", { class: "wx-sub" }, "Set a city"));
+    }
+    hero.appendChild(wx);
+    home.appendChild(hero);
+    var msg = el("button", { class: "card msg", id: "message-card", type: "button", "data-action": "panel" });
+    msg.appendChild(el("span", { class: "kicker" }, "Message"));
+    msg.appendChild(el("span", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 110) : "Waiting for message.json"));
+    home.appendChild(msg);
+    var headlines = el("div", { class: "headlines", id: "headlines" });
+    if (state.news && state.news.items && state.news.items.length) {
+      var n = Math.min(3, state.news.items.length);
+      for (var i = 0; i < n; i++) {
+        var item = state.news.items[i];
+        var href = safeUrl(item.link);
+        var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
+        row.appendChild(el("span", null, clip(item.title, 140)));
+        headlines.appendChild(row);
+      }
+    } else if (state.newsError) {
+      headlines.appendChild(el("button", { class: "headline", type: "button", "data-go": "briefing" }, "Headlines unavailable. Open Briefing."));
+    } else {
+      headlines.appendChild(el("div", { class: "headline" }, "Loading headlines…"));
+    }
+    home.appendChild(headlines);
     stage.appendChild(home);
-  }
-  function appTile(view, title, sub, iconName) {
-    var b = el("button", { class: "tile", type: "button", "data-go": view });
-    b.appendChild(icon(iconName));
-    b.appendChild(el("span", { class: "tile-title" }, title));
-    b.appendChild(el("small", null, sub));
-    return b;
+    tick();
   }
   function viewHead(title) {
     var head = el("div", { class: "view-head" });
@@ -420,6 +434,7 @@
   function choosePlace(p) {
     state.place = { name: p.name, admin: p.admin1 || "", country: p.country || "", lat: p.latitude, lon: p.longitude };
     state.places = [];
+    try { storeSet("nexus8.place", JSON.stringify(state.place)); } catch (e) {}
     state.map = false;
     state.ox = 0;
     state.oy = 0;
@@ -493,19 +508,19 @@
     state.newsId = feed.id;
     state.newsBusy = true;
     state.newsError = "";
-    if (state.view === "briefing") renderView();
+    if (state.view === "briefing" || state.view === "home") renderView();
     fetch("https://api.rss2json.com/v1/api.json?count=12&rss_url=" + encodeURIComponent(feed.url))
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
         if (!data || data.status !== "ok" || !data.items) throw new Error("bad");
         state.news = { title: (data.feed && data.feed.title) || feed.name, items: data.items.slice(0, 12) };
         state.newsBusy = false;
-        if (state.view === "briefing") renderView();
+        if (state.view === "briefing" || state.view === "home") renderView();
       })
       .catch(function () {
         state.newsBusy = false;
         state.newsError = "Could not read this feed from the browser.";
-        if (state.view === "briefing") renderView();
+        if (state.view === "briefing" || state.view === "home") renderView();
       });
   }
   function safeUrl(url) {
@@ -695,10 +710,19 @@
     build();
     var h = (location.hash || "#home").replace("#", "");
     if (h === "weather" || h === "briefing" || h === "notes") state.view = h;
+    var savedPlace = storeGet("nexus8.place");
+    if (savedPlace) {
+      try {
+        var parsed = JSON.parse(savedPlace);
+        if (parsed && typeof parsed.lat === "number" && typeof parsed.lon === "number") state.place = parsed;
+      } catch (e) {}
+    }
     renderView();
     renderPanel();
     tick();
     setInterval(tick, 1000);
+    if (!state.news && !state.newsBusy) loadNews(state.newsId);
+    if (state.place && !state.wx) loadForecast();
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);
