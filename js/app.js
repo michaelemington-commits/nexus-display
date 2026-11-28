@@ -27,8 +27,13 @@
     wx: null,
     wxError: "",
     wxBusy: false,
-    map: false,
-    zoom: 10,
+    locMode: "auto",
+    locToken: 0,
+    radar: null,
+    radarIndex: -1,
+    radarLoop: false,
+    radarZoom: 7,
+    loopTimer: null,
     ox: 0,
     oy: 0,
     news: null,
@@ -110,7 +115,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8.1"));
+    left.appendChild(el("span", { class: "ver" }, "8.2"));
     status.appendChild(left);
     var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
     status.appendChild(parked);
@@ -173,14 +178,12 @@
       else renderView();
       return;
     }
-    if (action === "map") { state.map = true; renderView(); return; }
-    if (action === "forecast") { state.map = false; renderView(); return; }
-    if (action === "zoom-in") { state.zoom = Math.min(12, state.zoom + 1); renderView(); return; }
-    if (action === "zoom-out") { state.zoom = Math.max(3, state.zoom - 1); renderView(); return; }
-    if (action === "pan-n") { state.oy -= 1; renderView(); return; }
-    if (action === "pan-s") { state.oy += 1; renderView(); return; }
-    if (action === "pan-w") { state.ox -= 1; renderView(); return; }
-    if (action === "pan-e") { state.ox += 1; renderView(); return; }
+    if (action === "use-location") { useMyLocation(); return; }
+    if (action === "zoom-in") { state.radarZoom = Math.min(7, state.radarZoom + 1); layoutRadar(); return; }
+    if (action === "zoom-out") { state.radarZoom = Math.max(5, state.radarZoom - 1); layoutRadar(); return; }
+    if (action === "radar-loop") { setRadarLoop(!state.radarLoop); return; }
+    if (action === "radar-prev") { stepRadar(-1); return; }
+    if (action === "radar-next") { stepRadar(1); return; }
     if (action === "feed") {
       state.news = null;
       state.newsError = "";
@@ -254,7 +257,7 @@
       wx.appendChild(el("div", { class: "wx-sub" }, "Loading weather"));
     } else {
       wx.appendChild(el("div", { class: "temp-hero" }, "—"));
-      wx.appendChild(el("div", { class: "wx-sub" }, "Set a city"));
+      wx.appendChild(el("div", { class: "wx-sub" }, "Locating…"));
     }
     hero.appendChild(wx);
     home.appendChild(hero);
@@ -281,6 +284,40 @@
     stage.appendChild(home);
     tick();
   }
+  function paintHomeWeather() {
+    var wx = document.getElementById("wx-home");
+    if (!wx) { if (state.view === "home") renderView(); return; }
+    clear(wx);
+    if (state.wx && state.wx.current && state.place) {
+      wx.appendChild(el("div", { class: "temp-hero" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
+      wx.appendChild(el("div", { class: "wx-sub" }, placeLabel(state.place) + " · " + sky(state.wx.current.weather_code)));
+    } else if (state.wxError) {
+      wx.appendChild(el("div", { class: "temp-hero" }, "—"));
+      wx.appendChild(el("div", { class: "wx-sub" }, state.wxError));
+    } else {
+      wx.appendChild(el("div", { class: "temp-hero" }, "…"));
+      wx.appendChild(el("div", { class: "wx-sub" }, "Locating…"));
+    }
+  }
+  function paintHomeNews() {
+    var box = document.getElementById("headlines");
+    if (!box) { if (state.view === "home") renderView(); return; }
+    clear(box);
+    if (state.news && state.news.items && state.news.items.length) {
+      var n = Math.min(3, state.news.items.length);
+      for (var i = 0; i < n; i++) {
+        var item = state.news.items[i];
+        var href = safeUrl(item.link);
+        var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
+        row.appendChild(el("span", null, clip(item.title, 140)));
+        box.appendChild(row);
+      }
+    } else if (state.newsError) {
+      box.appendChild(el("button", { class: "headline", type: "button", "data-go": "briefing" }, "Headlines unavailable. Open Briefing."));
+    } else {
+      box.appendChild(el("div", { class: "headline" }, "Loading headlines…"));
+    }
+  }
   function viewHead(title) {
     var head = el("div", { class: "view-head" });
     var back = el("button", { class: "back", type: "button", "data-go": "home", "aria-label": "Home" }, "‹");
@@ -294,12 +331,13 @@
     var unit = el("button", { class: "btn", type: "button", "data-action": "unit" }, state.unit === "f" ? "°F" : "°C");
     head.appendChild(unit);
     view.appendChild(head);
-    var body = el("div", { class: "view-body" });
+    var body = el("div", { class: "view-body wx-body" });
     var form = el("form", { class: "wx-form", id: "wx-form" });
     var input = el("input", { class: "field", id: "wx-q", type: "text", maxlength: "80", placeholder: "Search a city", "aria-label": "City" });
     input.value = state.wxQuery;
     form.appendChild(input);
     form.appendChild(el("button", { class: "btn", type: "submit" }, "Search"));
+    form.appendChild(el("button", { class: "btn", type: "button", "data-action": "use-location" }, "Use my location"));
     body.appendChild(form);
     if (state.wxBusy) body.appendChild(el("p", { class: "meta" }, "Contacting Open-Meteo…"));
     if (state.wxError) body.appendChild(el("p", { class: "error" }, state.wxError));
@@ -310,15 +348,43 @@
         body.appendChild(el("button", { class: "pick", type: "button", "data-action": "pick-place", "data-i": String(i) }, label));
       }
     }
-    if (state.place && state.wx && state.wx.current && !state.map) renderForecast(body);
-    if (state.place && state.map) renderMap(body);
+    if (state.place && state.wx && state.wx.current) {
+      var now = el("div", { class: "wx-now" });
+      now.appendChild(el("p", { class: "temp-xl" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
+      var bits = placeLabel(state.place) + " · " + sky(state.wx.current.weather_code);
+      if (state.wx.current.wind_speed_10m != null) {
+        var units = state.wx.current_units || {};
+        bits += " · wind " + Math.round(Number(state.wx.current.wind_speed_10m)) + " " + (units.wind_speed_10m || "");
+      }
+      now.appendChild(el("p", { class: "meta" }, bits));
+      body.appendChild(now);
+    }
+    var radar = el("div", { class: "radar", id: "radar" });
+    radar.appendChild(el("div", { id: "radar-base" }));
+    radar.appendChild(el("div", { id: "radar-over" }));
+    radar.appendChild(el("div", { class: "loc-dot" }));
+    body.appendChild(radar);
+    var controls = el("div", { class: "radar-controls" });
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-prev" }, "Prev"));
+    controls.appendChild(el("button", { class: "btn", id: "radar-loop", type: "button", "data-action": "radar-loop" }, state.radarLoop ? "Stop loop" : "Loop"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "radar-next" }, "Next"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-out" }, "−"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-in" }, "+"));
+    controls.appendChild(el("span", { id: "radar-age" }, radarAgeText()));
+    body.appendChild(controls);
     var attrib = el("p", { class: "attrib" });
     attrib.appendChild(document.createTextNode("Weather data by "));
     attrib.appendChild(el("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noopener noreferrer" }, "Open-Meteo.com"));
-    attrib.appendChild(document.createTextNode(". Non-commercial use, CC BY 4.0."));
+    attrib.appendChild(document.createTextNode(". Radar by "));
+    attrib.appendChild(el("a", { href: "https://www.rainviewer.com/", target: "_blank", rel: "noopener noreferrer" }, "RainViewer"));
+    attrib.appendChild(document.createTextNode(". Map © "));
+    attrib.appendChild(el("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "OpenStreetMap contributors"));
+    attrib.appendChild(document.createTextNode("."));
     body.appendChild(attrib);
     view.appendChild(body);
     stage.appendChild(view);
+    layoutRadar();
+    setTimeout(layoutRadar, 0);
   }
   function renderForecast(body) {
     var c = state.wx.current;
@@ -410,6 +476,8 @@
     q = String(q || "").replace(/^\s+|\s+$/g, "");
     state.wxQuery = q;
     if (!q) return;
+    state.locToken++;
+    state.locMode = "manual";
     state.wxBusy = true;
     state.wxError = "";
     state.places = [];
@@ -432,16 +500,16 @@
       });
   }
   function choosePlace(p) {
+    state.locToken++;
+    state.locMode = "manual";
     state.place = { name: p.name, admin: p.admin1 || "", country: p.country || "", lat: p.latitude, lon: p.longitude };
     state.places = [];
-    try { storeSet("nexus8.place", JSON.stringify(state.place)); } catch (e) {}
-    state.map = false;
-    state.ox = 0;
-    state.oy = 0;
-    state.zoom = 10;
+    state.radarZoom = 7;
+    try { storeSet("nexus8.override", JSON.stringify(state.place)); } catch (e) {}
     loadForecast();
   }
   function loadForecast() {
+    var token = state.locToken;
     var p = state.place;
     if (!p) return;
     var unit = state.unit === "f" ? "fahrenheit" : "celsius";
@@ -449,19 +517,23 @@
     var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
     state.wxBusy = true;
     state.wxError = "";
-    renderView();
+    if (state.view === "weather") renderView();
     fetch(url)
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
+        if (token !== state.locToken) return;
         if (!data || !data.current) throw new Error("incomplete");
         state.wx = data;
         state.wxBusy = false;
-        renderView();
+        if (state.view === "home") paintHomeWeather();
+        else if (state.view === "weather") renderView();
       })
       .catch(function () {
+        if (token !== state.locToken) return;
         state.wxBusy = false;
         state.wxError = "Could not reach Open-Meteo.";
-        renderView();
+        if (state.view === "home") paintHomeWeather();
+        else if (state.view === "weather") renderView();
       });
   }
   function renderBriefing() {
@@ -508,19 +580,22 @@
     state.newsId = feed.id;
     state.newsBusy = true;
     state.newsError = "";
-    if (state.view === "briefing" || state.view === "home") renderView();
+    if (state.view === "briefing") renderView();
+    else if (state.view === "home") paintHomeNews();
     fetch("https://api.rss2json.com/v1/api.json?count=12&rss_url=" + encodeURIComponent(feed.url))
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
         if (!data || data.status !== "ok" || !data.items) throw new Error("bad");
         state.news = { title: (data.feed && data.feed.title) || feed.name, items: data.items.slice(0, 12) };
         state.newsBusy = false;
-        if (state.view === "briefing" || state.view === "home") renderView();
+        if (state.view === "briefing") renderView();
+        else if (state.view === "home") paintHomeNews();
       })
       .catch(function () {
         state.newsBusy = false;
         state.newsError = "Could not read this feed from the browser.";
-        if (state.view === "briefing" || state.view === "home") renderView();
+        if (state.view === "briefing") renderView();
+        else if (state.view === "home") paintHomeNews();
       });
   }
   function safeUrl(url) {
@@ -706,23 +781,205 @@
     state.feedStatus = state.feedAt ? "reconnecting" : "offline";
     renderStatus();
   }
+  var KALKASKA = { name: "Kalkaska", admin: "Michigan", country: "United States", lat: 44.7342, lon: -85.1759 };
+  function useMyLocation() {
+    state.locMode = "auto";
+    state.wxQuery = "";
+    try { localStorage.removeItem("nexus8.override"); } catch (e) {}
+    locate();
+  }
+  function locate() {
+    if (state.locMode === "manual") return;
+    var token = ++state.locToken;
+    if (!navigator.geolocation) { useKalkaska(token); return; }
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      if (token !== state.locToken || state.locMode === "manual") return;
+      var lat = pos.coords.latitude;
+      var lon = pos.coords.longitude;
+      state.place = { name: "Current location", admin: "", country: "", lat: lat, lon: lon };
+      loadForecast();
+      reverseName(lat, lon, token);
+    }, function () {
+      useKalkaska(token);
+    }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 });
+  }
+  function useKalkaska(token) {
+    if (token !== state.locToken || state.locMode === "manual") return;
+    state.place = { name: KALKASKA.name, admin: KALKASKA.admin, country: KALKASKA.country, lat: KALKASKA.lat, lon: KALKASKA.lon };
+    loadForecast();
+  }
+  function reverseName(lat, lon, token) {
+    fetch("https://nominatim.openstreetmap.org/reverse?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon) + "&format=json")
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        if (token !== state.locToken || state.locMode === "manual" || !state.place) return;
+        var a = (data && data.address) || {};
+        state.place.name = a.city || a.town || a.village || a.hamlet || a.county || state.place.name;
+        state.place.admin = a.state || state.place.admin;
+        state.place.country = a.country || state.place.country;
+        if (state.view === "home") paintHomeWeather();
+        else if (state.view === "weather") renderView();
+      })
+      .catch(function () {});
+  }
+  function allFrames() {
+    if (!state.radar) return [];
+    return (state.radar.past || []).concat(state.radar.nowcast || []);
+  }
+  function newestPast() {
+    var past = state.radar && state.radar.past;
+    if (!past || !past.length) return null;
+    return past[past.length - 1];
+  }
+  function shownFrame() {
+    var all = allFrames();
+    if (!all.length) return null;
+    if (state.radarIndex >= 0 && state.radarIndex < all.length) return all[state.radarIndex];
+    return newestPast() || all[all.length - 1];
+  }
+  function isNowcast(frame) {
+    return !!(frame && frame.path && frame.path.indexOf("/nowcast/") !== -1);
+  }
+  function radarAgeText() {
+    var frame = shownFrame();
+    if (!frame || !frame.time) return "Radar loading";
+    var mins = Math.round((Date.now() / 1000 - frame.time) / 60);
+    var kind = isNowcast(frame) ? "Nowcast" : "Radar";
+    if (mins <= 0) return kind + " updated just now";
+    return kind + " updated " + mins + " min ago";
+  }
+  function loopFrames() {
+    var past = (state.radar && state.radar.past) || [];
+    var nowcast = (state.radar && state.radar.nowcast) || [];
+    return past.slice(-6).concat(nowcast);
+  }
+  function loadRadar() {
+    fetch("https://api.rainviewer.com/public/weather-maps.json")
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var past = (data.radar && data.radar.past) || [];
+        var prev = newestPast();
+        state.radar = { host: data.host || "https://tilecache.rainviewer.com", past: past, nowcast: (data.radar && data.radar.nowcast) || [] };
+        var next = newestPast();
+        if (!state.radarLoop && next && (!prev || next.time !== prev.time)) state.radarIndex = -1;
+        var age = document.getElementById("radar-age");
+        if (age) age.textContent = radarAgeText();
+        layoutRadar();
+      })
+      .catch(function () {});
+  }
+  function setRadarLoop(on) {
+    state.radarLoop = on;
+    if (state.loopTimer) clearInterval(state.loopTimer);
+    state.loopTimer = null;
+    var btn = document.getElementById("radar-loop");
+    if (btn) btn.textContent = on ? "Stop loop" : "Loop";
+    if (!on) {
+      state.radarIndex = -1;
+      var age = document.getElementById("radar-age");
+      if (age) age.textContent = radarAgeText();
+      layoutRadar();
+      return;
+    }
+    var seq = loopFrames();
+    state.radarIndex = seq.length ? allFrames().indexOf(seq[0]) : -1;
+    state.loopTimer = setInterval(function () {
+      var frames = loopFrames();
+      if (!frames.length) return;
+      var all = allFrames();
+      var current = shownFrame();
+      var at = 0;
+      for (var i = 0; i < frames.length; i++) if (frames[i] === current) at = i;
+      var nxt = frames[(at + 1) % frames.length];
+      state.radarIndex = all.indexOf(nxt);
+      var age = document.getElementById("radar-age");
+      if (age) age.textContent = radarAgeText();
+      layoutRadar();
+    }, 800);
+    layoutRadar();
+  }
+  function stepRadar(dir) {
+    var all = allFrames();
+    if (!all.length) return;
+    if (state.radarLoop) setRadarLoop(false);
+    var frame = shownFrame();
+    var i = 0;
+    for (var n = 0; n < all.length; n++) if (all[n] === frame) i = n;
+    state.radarIndex = (i + dir + all.length) % all.length;
+    var age = document.getElementById("radar-age");
+    if (age) age.textContent = radarAgeText();
+    layoutRadar();
+  }
+  function layoutRadar() {
+    var box = document.getElementById("radar");
+    if (!box || !state.place) return;
+    var w = box.clientWidth;
+    var h = box.clientHeight;
+    if (w < 40 || h < 40) return;
+    var z = state.radarZoom;
+    var span = Math.pow(2, z);
+    var cx = lonToX(state.place.lon, z);
+    var cy = latToY(state.place.lat, z);
+    var originX = cx * 256 - w / 2;
+    var originY = cy * 256 - h / 2;
+    var x0 = Math.floor(originX / 256);
+    var y0 = Math.floor(originY / 256);
+    var x1 = Math.floor((originX + w - 1) / 256);
+    var y1 = Math.floor((originY + h - 1) / 256);
+    paintTiles(document.getElementById("radar-base"), false, z, span, x0, x1, y0, y1, originX, originY);
+    paintTiles(document.getElementById("radar-over"), true, z, span, x0, x1, y0, y1, originX, originY);
+  }
+  function paintTiles(layer, radarOn, z, span, x0, x1, y0, y1, originX, originY) {
+    if (!layer) return;
+    clear(layer);
+    var frame = radarOn ? shownFrame() : null;
+    for (var y = y0; y <= y1; y++) {
+      for (var x = x0; x <= x1; x++) {
+        var img = document.createElement("img");
+        img.alt = "";
+        img.style.position = "absolute";
+        img.style.width = "256px";
+        img.style.height = "256px";
+        img.style.left = Math.round(x * 256 - originX) + "px";
+        img.style.top = Math.round(y * 256 - originY) + "px";
+        var xx = ((x % span) + span) % span;
+        if (y >= 0 && y < span && !radarOn) img.src = "https://tile.openstreetmap.org/" + z + "/" + xx + "/" + y + ".png";
+        if (y >= 0 && y < span && radarOn && frame && state.radar) {
+          img.src = state.radar.host + frame.path + "/256/" + z + "/" + xx + "/" + y + "/2/1_1.png";
+          img.style.opacity = "0.75";
+        }
+        layer.appendChild(img);
+      }
+    }
+  }
   function boot() {
     build();
     var h = (location.hash || "#home").replace("#", "");
     if (h === "weather" || h === "briefing" || h === "notes") state.view = h;
-    var savedPlace = storeGet("nexus8.place");
-    if (savedPlace) {
+    var override = storeGet("nexus8.override");
+    if (override) {
       try {
-        var parsed = JSON.parse(savedPlace);
-        if (parsed && typeof parsed.lat === "number" && typeof parsed.lon === "number") state.place = parsed;
+        var parsed = JSON.parse(override);
+        if (parsed && typeof parsed.lat === "number" && typeof parsed.lon === "number") {
+          state.locMode = "manual";
+          state.place = parsed;
+        }
       } catch (e) {}
     }
     renderView();
     renderPanel();
     tick();
     setInterval(tick, 1000);
+    setInterval(function () {
+      var age = document.getElementById("radar-age");
+      if (age) age.textContent = radarAgeText();
+    }, 30000);
     if (!state.news && !state.newsBusy) loadNews(state.newsId);
-    if (state.place && !state.wx) loadForecast();
+    if (state.place) loadForecast();
+    else locate();
+    setInterval(function () { if (state.locMode === "auto") locate(); }, 15 * 60 * 1000);
+    loadRadar();
+    setInterval(loadRadar, 120000);
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);

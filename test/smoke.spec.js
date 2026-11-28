@@ -41,7 +41,7 @@ test("apps, notes, and the message panel", async ({ page }) => {
   await page.locator("#dock").getByRole("button", { name: "Weather" }).click();
   await expect(page.getByRole("heading", { name: "Weather" })).toBeVisible();
   await page.locator("#wx-q").fill("Lisbon");
-  await page.locator("#wx-form button").click();
+  await page.getByRole("button", { name: "Search" }).click();
   await page.waitForSelector(".pick, .temp-xl, .error", { timeout: 20000 });
   if (await page.locator(".pick").count()) await page.locator(".pick").first().click();
   await expect(page.locator(".temp-xl")).toBeVisible({ timeout: 20000 });
