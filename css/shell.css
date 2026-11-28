@@ -1,0 +1,82 @@
+html, body { height: 100%; margin: 0; background: #000; color: #fff; }
+body { overflow: hidden; font: 18px/1.4 system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: #9ec1ff; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+#shell { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; background: #000; }
+
+.status { height: 48px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; }
+.brand { letter-spacing: 0.2em; font-size: 13px; font-weight: 650; }
+.ver { margin-left: 8px; color: #8e8e93; letter-spacing: 0; font-size: 13px; }
+.parked { color: #8e8e93; font-size: 13px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; padding: 2px 8px; }
+.feed { color: #a1a1a6; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; }
+.clock { font-variant-numeric: tabular-nums; font-size: 16px; min-width: 72px; text-align: right; }
+.bell { position: relative; width: 44px; height: 44px; border: 0; background: transparent; color: #fff; border-radius: 12px; display: grid; place-items: center; }
+.badge { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: #ff453a; }
+
+.stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.home, .view { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: fade 140ms ease; }
+.home { padding: 4px 16px 12px; gap: 12px; }
+.greet h1 { margin: 0; font-size: clamp(28px, 4.2vh, 48px); font-weight: 560; letter-spacing: -0.03em; }
+.greet p { margin: 4px 0 0; color: #a1a1a6; font-size: 16px; }
+.tiles { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 12px; }
+.tile { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 4px; text-align: left; padding: 16px; border-radius: 22px; background: #161616; border: 1px solid rgba(255,255,255,.06); min-height: 0; }
+.tile svg { width: 28px; height: 28px; margin-bottom: auto; }
+.tile-title { font-size: 20px; font-weight: 560; }
+.tile small { color: #a1a1a6; font-size: 14px; }
+
+.dock { flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 6px 10px 10px; border-top: 1px solid rgba(255,255,255,.06); }
+.dock button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 60px; border: 0; background: transparent; color: #a1a1a6; border-radius: 14px; font-size: 12px; }
+.dock button svg { width: 24px; height: 24px; }
+.dock button.is-on { background: #1c1c1e; color: #fff; }
+
+.view-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px 8px; }
+.view-head h1 { margin: 0; font-size: 28px; font-weight: 560; letter-spacing: -0.03em; }
+.back, .btn { min-height: 44px; border-radius: 14px; border: 1px solid rgba(255,255,255,.12); background: #1c1c1e; color: #fff; padding: 0 14px; }
+.back { width: 44px; padding: 0; }
+.view-body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; -webkit-overflow-scrolling: touch; }
+.lede { color: #a1a1a6; margin: 0 0 12px; }
+
+.field, textarea { width: 100%; box-sizing: border-box; background: #111; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 14px 16px; font-size: 18px; }
+textarea { min-height: 140px; resize: vertical; }
+.row-actions, .wx-form, .chips, .hours, .map-controls { display: flex; gap: 8px; align-items: center; }
+.wx-form { margin-bottom: 12px; }
+.wx-form .field { flex: 1; }
+.chips, .hours { overflow-x: auto; padding-bottom: 8px; }
+.chip, .hour, .pick, .note { flex: 0 0 auto; }
+.chip, .pick, .note { min-height: 42px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: transparent; color: #fff; padding: 8px 14px; }
+.chip.is-on { background: #fff; color: #111; }
+.hour { background: #161616; border-radius: 16px; padding: 10px 12px; min-width: 72px; text-align: center; }
+.hour b, .temp-xl { font-variant-numeric: tabular-nums; }
+.temp-xl { font-size: clamp(52px, 9vh, 84px); font-weight: 520; letter-spacing: -0.04em; margin: 0; line-height: 1; }
+.meta { color: #a1a1a6; margin: 6px 0 12px; }
+.day { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.story { display: block; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.08); color: inherit; text-decoration: none; }
+.story strong { display: block; font-size: 18px; font-weight: 560; line-height: 1.3; }
+.story span, .attrib, .error, .empty { color: #a1a1a6; font-size: 14px; }
+.note { display: block; width: 100%; text-align: left; border-radius: 16px; margin-bottom: 8px; }
+.mapgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; border-radius: 16px; overflow: hidden; background: #111; }
+.mapgrid img { width: 100%; height: 132px; object-fit: cover; background: #1a1a1a; }
+.map-controls { margin: 10px 0; flex-wrap: wrap; }
+
+.panel { position: absolute; top: 56px; right: 12px; left: 12px; bottom: 84px; overflow: auto; background: #141414; border: 1px solid rgba(255,255,255,.1); border-radius: 20px; padding: 16px; z-index: 5; }
+.panel h2 { margin: 0 0 8px; font-size: 22px; }
+.panel .card { background: #1c1c1e; border-radius: 16px; padding: 14px; margin: 10px 0; }
+.panel .card p { margin: 6px 0 0; color: #d0d0d4; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .home, .view { animation: none; } }
+@media (max-width: 700px) {
+  .brand { letter-spacing: 0.12em; }
+  .greet h1 { font-size: 28px; }
+  .home, .view-body { padding-left: 12px; padding-right: 12px; }
+}
+@media (min-height: 1500px) {
+  .mapgrid img { height: 200px; }
+  .dock button { min-height: 72px; }
+}

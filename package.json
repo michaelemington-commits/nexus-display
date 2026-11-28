@@ -1,0 +1,11 @@
+{
+  "name": "nexus-display",
+  "private": true,
+  "version": "8.0.0",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}

@@ -1,1 +1,5 @@
-{"message":"NEXUS 7 is ready","detail":"Folder navigation and remote configuration enabled.","mode":"normal","theme":"dark","folder":"home"}
+{
+  "id": "welcome-8",
+  "message": "NEXUS 8 is on the display",
+  "detail": "Edit message.json and commit it. The car picks up the new line on its own."
+}

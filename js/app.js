@@ -1,0 +1,707 @@
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var FEEDS = [
+    { id: "bbc", name: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { id: "guardian", name: "Guardian", url: "https://www.theguardian.com/world/rss" },
+    { id: "npr", name: "NPR", url: "https://feeds.npr.org/1004/rss.xml" }
+  ];
+  var ICONS = {
+    home: ["M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"],
+    weather: ["M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", "M12 2.5v2M12 19.5v2M4.8 4.8l1.4 1.4M17.8 17.8l1.4 1.4M2.5 12h2M19.5 12h2M4.8 19.2l1.4-1.4M17.8 6.2l1.4-1.4"],
+    briefing: ["M5 3.5h14v17H5z", "M8 8h8M8 12h8M8 16h5"],
+    notes: ["M7 3h8l3 3v15H7z", "M15 3v4h3M9 12h6M9 16h4"],
+    bell: ["M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z", "M10 19a2 2 0 0 0 4 0"]
+  };
+  var state = {
+    view: "home",
+    panel: false,
+    feed: null,
+    feedStatus: "connecting",
+    feedAt: 0,
+    seen: storeGet("nexus8.seen"),
+    unit: storeGet("nexus8.unit") || "f",
+    wxQuery: "",
+    place: null,
+    places: [],
+    wx: null,
+    wxError: "",
+    wxBusy: false,
+    map: false,
+    zoom: 10,
+    ox: 0,
+    oy: 0,
+    news: null,
+    newsId: "bbc",
+    newsError: "",
+    newsBusy: false,
+    noteId: null,
+    noteError: ""
+  };
+  var shell, stage, dock, panel;
+
+  function storeGet(key) {
+    try { return localStorage.getItem(key) || ""; } catch (e) { return ""; }
+  }
+  function storeSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) {}
+  }
+  function el(tag, attrs, text) {
+    var n = document.createElement(tag);
+    if (attrs) {
+      for (var k in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+      }
+    }
+    if (text != null) n.textContent = String(text);
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function icon(name) {
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var paths = ICONS[name] || [];
+    for (var i = 0; i < paths.length; i++) {
+      var p = document.createElementNS(NS, "path");
+      p.setAttribute("d", paths[i]);
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", "currentColor");
+      p.setAttribute("stroke-width", "1.7");
+      p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(p);
+    }
+    return svg;
+  }
+  function clip(s, n) {
+    s = String(s || "");
+    return s.length > n ? s.slice(0, n - 1) + "…" : s;
+  }
+  function feedId(m) {
+    if (m && typeof m.id === "string" && m.id) return m.id;
+    return m && m.message ? m.message : "";
+  }
+  function sky(code) {
+    code = Number(code);
+    if (code === 0) return "Clear";
+    if (code <= 2) return "Mostly clear";
+    if (code === 3) return "Overcast";
+    if (code === 45 || code === 48) return "Fog";
+    if (code >= 51 && code <= 57) return "Drizzle";
+    if (code >= 61 && code <= 67) return "Rain";
+    if (code >= 71 && code <= 77) return "Snow";
+    if (code >= 80 && code <= 82) return "Showers";
+    if (code >= 95) return "Thunderstorm";
+    return "Forecast";
+  }
+  function readNotes() {
+    try {
+      var list = JSON.parse(localStorage.getItem("nexus8.notes") || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+  function writeNotes(list) {
+    localStorage.setItem("nexus8.notes", JSON.stringify(list));
+  }
+
+  function build() {
+    shell = document.getElementById("shell");
+    var status = el("header", { class: "status" });
+    var left = el("div");
+    left.appendChild(el("span", { class: "brand" }, "NEXUS"));
+    left.appendChild(el("span", { class: "ver" }, "8"));
+    status.appendChild(left);
+    var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
+    status.appendChild(parked);
+    var feed = el("div", { class: "feed", "aria-live": "polite" });
+    feed.appendChild(el("span", { class: "dot", id: "feed-dot" }));
+    feed.appendChild(el("span", { id: "feed-label" }, "Connecting"));
+    status.appendChild(feed);
+    var right = el("div", { style: "display:flex;align-items:center;gap:4px" });
+    right.appendChild(el("span", { class: "clock", id: "clock" }, ""));
+    var bell = el("button", { class: "bell", id: "bell", type: "button", "data-action": "panel", "aria-label": "Notifications" });
+    bell.appendChild(icon("bell"));
+    bell.appendChild(el("span", { class: "badge", id: "bell-badge", hidden: "hidden" }));
+    right.appendChild(bell);
+    status.appendChild(right);
+    shell.appendChild(status);
+    stage = el("main", { class: "stage" });
+    shell.appendChild(stage);
+    dock = el("nav", { class: "dock", id: "dock", "aria-label": "Apps" });
+    dock.appendChild(dockButton("home", "Home"));
+    dock.appendChild(dockButton("weather", "Weather"));
+    dock.appendChild(dockButton("briefing", "Briefing"));
+    dock.appendChild(dockButton("notes", "Notes"));
+    shell.appendChild(dock);
+    panel = el("section", { class: "panel", id: "panel", hidden: "hidden", role: "region", "aria-label": "Notifications" });
+    shell.appendChild(panel);
+    shell.addEventListener("click", onClick);
+    shell.addEventListener("submit", function (e) {
+      if (e.target && e.target.id === "wx-form") {
+        e.preventDefault();
+        var input = document.getElementById("wx-q");
+        searchWeather(input ? input.value : "");
+      }
+    });
+  }
+  function dockButton(view, label) {
+    var b = el("button", { type: "button", "data-go": view });
+    b.appendChild(icon(view));
+    b.appendChild(el("span", null, label));
+    return b;
+  }
+  function onClick(e) {
+    var node = e.target;
+    while (node && node !== shell) {
+      if (node.getAttribute) {
+        var go = node.getAttribute("data-go");
+        if (go) { navigate(go); return; }
+        var action = node.getAttribute("data-action");
+        if (action) { onAction(node, action); return; }
+      }
+      node = node.parentNode;
+    }
+  }
+  function onAction(node, action) {
+    if (action === "panel") { togglePanel(true); return; }
+    if (action === "panel-close") { togglePanel(false); return; }
+    if (action === "poll") { poll(); return; }
+    if (action === "unit") {
+      state.unit = state.unit === "f" ? "c" : "f";
+      storeSet("nexus8.unit", state.unit);
+      if (state.place) loadForecast();
+      else renderView();
+      return;
+    }
+    if (action === "map") { state.map = true; renderView(); return; }
+    if (action === "forecast") { state.map = false; renderView(); return; }
+    if (action === "zoom-in") { state.zoom = Math.min(12, state.zoom + 1); renderView(); return; }
+    if (action === "zoom-out") { state.zoom = Math.max(3, state.zoom - 1); renderView(); return; }
+    if (action === "pan-n") { state.oy -= 1; renderView(); return; }
+    if (action === "pan-s") { state.oy += 1; renderView(); return; }
+    if (action === "pan-w") { state.ox -= 1; renderView(); return; }
+    if (action === "pan-e") { state.ox += 1; renderView(); return; }
+    if (action === "feed") {
+      state.news = null;
+      state.newsError = "";
+      loadNews(node.getAttribute("data-feed"));
+      return;
+    }
+    if (action === "news-retry") { state.newsError = ""; state.news = null; loadNews(state.newsId); return; }
+    if (action === "pick-place") {
+      var idx = Number(node.getAttribute("data-i"));
+      if (state.places[idx]) choosePlace(state.places[idx]);
+      return;
+    }
+    if (action === "note-new") { state.noteId = "new"; state.noteError = ""; renderView(); return; }
+    if (action === "note-open") { state.noteId = node.getAttribute("data-id"); state.noteError = ""; renderView(); return; }
+    if (action === "note-back") { state.noteId = null; renderView(); return; }
+    if (action === "note-save") saveNote();
+    if (action === "note-delete") deleteNote();
+  }
+  function navigate(view) {
+    state.panel = false;
+    state.view = view;
+    if (view !== "notes") state.noteId = null;
+    var next = "#" + view;
+    if (location.hash !== next) location.hash = next;
+    renderView();
+    renderPanel();
+  }
+  function onHash() {
+    var h = (location.hash || "#home").replace("#", "");
+    if (h !== "weather" && h !== "briefing" && h !== "notes") h = "home";
+    if (h === state.view) return;
+    state.view = h;
+    state.panel = false;
+    renderView();
+    renderPanel();
+  }
+  function renderView() {
+    clear(stage);
+    try {
+      if (state.view === "weather") renderWeather();
+      else if (state.view === "briefing") renderBriefing();
+      else if (state.view === "notes") renderNotes();
+      else renderHome();
+    } catch (err) {
+      stage.appendChild(el("p", { class: "error" }, "This view failed to draw."));
+    }
+    updateDock();
+  }
+  function updateDock() {
+    var buttons = dock.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      var on = buttons[i].getAttribute("data-go") === state.view;
+      buttons[i].className = on ? "is-on" : "";
+      if (on) buttons[i].setAttribute("aria-current", "page");
+      else buttons[i].removeAttribute("aria-current");
+    }
+  }
+  function renderHome() {
+    var home = el("div", { class: "home" });
+    var greet = el("div", { class: "greet" });
+    var h = new Date().getHours();
+    var hello = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+    greet.appendChild(el("h1", null, hello));
+    greet.appendChild(el("p", null, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })));
+    home.appendChild(greet);
+    var tiles = el("div", { class: "tiles" });
+    tiles.appendChild(appTile("weather", "Weather", "Forecast and map", "weather"));
+    tiles.appendChild(appTile("briefing", "Briefing", "Public headlines", "briefing"));
+    tiles.appendChild(appTile("notes", "Notes", "Saved in this browser", "notes"));
+    var signal = el("button", { class: "tile", type: "button", "data-action": "panel" });
+    signal.appendChild(icon("bell"));
+    signal.appendChild(el("span", { class: "tile-title" }, "Signal"));
+    var sub = state.feed ? clip(state.feed.message, 80) : "Remote message";
+    signal.appendChild(el("small", { id: "signal-sub" }, sub));
+    tiles.appendChild(signal);
+    home.appendChild(tiles);
+    stage.appendChild(home);
+  }
+  function appTile(view, title, sub, iconName) {
+    var b = el("button", { class: "tile", type: "button", "data-go": view });
+    b.appendChild(icon(iconName));
+    b.appendChild(el("span", { class: "tile-title" }, title));
+    b.appendChild(el("small", null, sub));
+    return b;
+  }
+  function viewHead(title) {
+    var head = el("div", { class: "view-head" });
+    var back = el("button", { class: "back", type: "button", "data-go": "home", "aria-label": "Home" }, "‹");
+    head.appendChild(back);
+    head.appendChild(el("h1", null, title));
+    return head;
+  }
+  function renderWeather() {
+    var view = el("section", { class: "view" });
+    var head = viewHead("Weather");
+    var unit = el("button", { class: "btn", type: "button", "data-action": "unit" }, state.unit === "f" ? "°F" : "°C");
+    head.appendChild(unit);
+    view.appendChild(head);
+    var body = el("div", { class: "view-body" });
+    var form = el("form", { class: "wx-form", id: "wx-form" });
+    var input = el("input", { class: "field", id: "wx-q", type: "text", maxlength: "80", placeholder: "Search a city", "aria-label": "City" });
+    input.value = state.wxQuery;
+    form.appendChild(input);
+    form.appendChild(el("button", { class: "btn", type: "submit" }, "Search"));
+    body.appendChild(form);
+    if (state.wxBusy) body.appendChild(el("p", { class: "meta" }, "Contacting Open-Meteo…"));
+    if (state.wxError) body.appendChild(el("p", { class: "error" }, state.wxError));
+    if (state.places.length) {
+      for (var i = 0; i < state.places.length; i++) {
+        var p = state.places[i];
+        var label = p.name + (p.admin1 ? ", " + p.admin1 : "") + (p.country ? ", " + p.country : "");
+        body.appendChild(el("button", { class: "pick", type: "button", "data-action": "pick-place", "data-i": String(i) }, label));
+      }
+    }
+    if (state.place && state.wx && state.wx.current && !state.map) renderForecast(body);
+    if (state.place && state.map) renderMap(body);
+    var attrib = el("p", { class: "attrib" });
+    attrib.appendChild(document.createTextNode("Weather data by "));
+    attrib.appendChild(el("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noopener noreferrer" }, "Open-Meteo.com"));
+    attrib.appendChild(document.createTextNode(". Non-commercial use, CC BY 4.0."));
+    body.appendChild(attrib);
+    view.appendChild(body);
+    stage.appendChild(view);
+  }
+  function renderForecast(body) {
+    var c = state.wx.current;
+    var units = state.wx.current_units || {};
+    body.appendChild(el("p", { class: "meta" }, placeLabel(state.place)));
+    body.appendChild(el("p", { class: "temp-xl" }, Math.round(Number(c.temperature_2m)) + "°"));
+    var bits = sky(c.weather_code);
+    if (c.wind_speed_10m != null) bits += " · wind " + Math.round(Number(c.wind_speed_10m)) + " " + (units.wind_speed_10m || "");
+    body.appendChild(el("p", { class: "meta" }, bits));
+    var hours = el("div", { class: "hours" });
+    var start = hourIndex(state.wx.hourly);
+    for (var i = start; i < start + 6 && state.wx.hourly && i < state.wx.hourly.time.length; i++) {
+      var cell = el("div", { class: "hour" });
+      cell.appendChild(el("div", null, String(state.wx.hourly.time[i]).slice(11, 16)));
+      cell.appendChild(el("b", null, Math.round(Number(state.wx.hourly.temperature_2m[i])) + "°"));
+      hours.appendChild(cell);
+    }
+    body.appendChild(hours);
+    var daily = state.wx.daily;
+    if (daily && daily.time) {
+      for (var d = 0; d < daily.time.length; d++) {
+        var row = el("div", { class: "day" });
+        row.appendChild(el("span", null, dayName(daily.time[d]) + " · " + sky(daily.weather_code[d])));
+        row.appendChild(el("span", null, Math.round(Number(daily.temperature_2m_max[d])) + "° / " + Math.round(Number(daily.temperature_2m_min[d])) + "°"));
+        body.appendChild(row);
+      }
+    }
+    body.appendChild(el("button", { class: "btn", type: "button", "data-action": "map", style: "margin-top:12px" }, "Show map"));
+  }
+  function renderMap(body) {
+    body.appendChild(el("p", { class: "meta" }, placeLabel(state.place)));
+    var grid = el("div", { class: "mapgrid" });
+    var z = state.zoom;
+    var n = Math.pow(2, z);
+    var cx = Math.floor(lonToX(state.place.lon, z)) + state.ox;
+    var cy = Math.floor(latToY(state.place.lat, z)) + state.oy;
+    for (var row = 0; row < 2; row++) {
+      for (var col = 0; col < 3; col++) {
+        var x = cx - 1 + col;
+        var y = cy - 1 + row;
+        var img = document.createElement("img");
+        img.alt = "";
+        if (x >= 0 && y >= 0 && x < n && y < n) {
+          img.src = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
+          img.alt = "Map tile";
+        }
+        grid.appendChild(img);
+      }
+    }
+    body.appendChild(grid);
+    var controls = el("div", { class: "map-controls" });
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "pan-n" }, "N"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "pan-w" }, "W"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "pan-e" }, "E"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "pan-s" }, "S"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-out" }, "−"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "zoom-in" }, "+"));
+    controls.appendChild(el("button", { class: "btn", type: "button", "data-action": "forecast" }, "Forecast"));
+    body.appendChild(controls);
+    var mapNote = el("p", { class: "attrib" });
+    mapNote.appendChild(document.createTextNode("© "));
+    mapNote.appendChild(el("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "OpenStreetMap contributors"));
+    mapNote.appendChild(document.createTextNode(" · "));
+    mapNote.appendChild(el("a", { href: "https://www.openstreetmap.org/fixthemap", target: "_blank", rel: "noopener noreferrer" }, "Report a map issue"));
+    body.appendChild(mapNote);
+  }
+  function placeLabel(p) {
+    return p.name + (p.admin ? ", " + p.admin : "") + (p.country ? ", " + p.country : "");
+  }
+  function hourIndex(hourly) {
+    if (!hourly || !hourly.time) return 0;
+    var now = Date.now() - 30 * 60 * 1000;
+    for (var i = 0; i < hourly.time.length; i++) {
+      if (new Date(hourly.time[i]).getTime() >= now) return i;
+    }
+    return 0;
+  }
+  function dayName(iso) {
+    var d = new Date(iso + "T12:00:00");
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { weekday: "short" });
+  }
+  function lonToX(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+  function latToY(lat, z) {
+    var s = Math.sin(lat * Math.PI / 180);
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * Math.pow(2, z);
+  }
+  function searchWeather(q) {
+    q = String(q || "").replace(/^\s+|\s+$/g, "");
+    state.wxQuery = q;
+    if (!q) return;
+    state.wxBusy = true;
+    state.wxError = "";
+    state.places = [];
+    state.wx = null;
+    renderView();
+    fetch("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(q) + "&count=5&language=en&format=json")
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var results = data && data.results ? data.results : [];
+        state.wxBusy = false;
+        if (!results.length) { state.wxError = "No matching place."; renderView(); return; }
+        if (results.length === 1) { choosePlace(results[0]); return; }
+        state.places = results;
+        renderView();
+      })
+      .catch(function () {
+        state.wxBusy = false;
+        state.wxError = "Could not reach Open-Meteo.";
+        renderView();
+      });
+  }
+  function choosePlace(p) {
+    state.place = { name: p.name, admin: p.admin1 || "", country: p.country || "", lat: p.latitude, lon: p.longitude };
+    state.places = [];
+    state.map = false;
+    state.ox = 0;
+    state.oy = 0;
+    state.zoom = 10;
+    loadForecast();
+  }
+  function loadForecast() {
+    var p = state.place;
+    if (!p) return;
+    var unit = state.unit === "f" ? "fahrenheit" : "celsius";
+    var wind = state.unit === "f" ? "mph" : "kmh";
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
+    state.wxBusy = true;
+    state.wxError = "";
+    renderView();
+    fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        if (!data || !data.current) throw new Error("incomplete");
+        state.wx = data;
+        state.wxBusy = false;
+        renderView();
+      })
+      .catch(function () {
+        state.wxBusy = false;
+        state.wxError = "Could not reach Open-Meteo.";
+        renderView();
+      });
+  }
+  function renderBriefing() {
+    var view = el("section", { class: "view" });
+    view.appendChild(viewHead("Briefing"));
+    var body = el("div", { class: "view-body" });
+    body.appendChild(el("p", { class: "lede" }, "Public headlines from publisher RSS. Not a classified feed."));
+    var chips = el("div", { class: "chips" });
+    for (var i = 0; i < FEEDS.length; i++) {
+      var f = FEEDS[i];
+      var chip = el("button", { class: state.newsId === f.id ? "chip is-on" : "chip", type: "button", "data-action": "feed", "data-feed": f.id }, f.name);
+      chips.appendChild(chip);
+    }
+    body.appendChild(chips);
+    if (state.newsBusy) body.appendChild(el("p", { class: "meta" }, "Loading headlines…"));
+    if (state.newsError) {
+      body.appendChild(el("p", { class: "error" }, state.newsError));
+      body.appendChild(el("button", { class: "btn", type: "button", "data-action": "news-retry" }, "Try again"));
+      body.appendChild(el("p", { class: "attrib" }, "If the converter is blocked, open the publisher directly."));
+      body.appendChild(el("a", { class: "story", href: "https://www.bbc.com/news/world", target: "_blank", rel: "noopener noreferrer" }, "BBC World"));
+    }
+    if (state.news && state.news.items) {
+      for (var j = 0; j < state.news.items.length; j++) {
+        var item = state.news.items[j];
+        var href = safeUrl(item.link);
+        var row = href ? el("a", { class: "story", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "story" });
+        row.appendChild(el("strong", null, clip(item.title, 180)));
+        row.appendChild(el("span", null, (state.news.title || "RSS") + (item.pubDate ? " · " + item.pubDate : "")));
+        body.appendChild(row);
+      }
+    }
+    var credit = el("p", { class: "attrib" });
+    credit.appendChild(document.createTextNode("Headlines stay on the publisher’s site. The browser reads them through "));
+    credit.appendChild(el("a", { href: "https://rss2json.com/", target: "_blank", rel: "noopener noreferrer" }, "rss2json"));
+    credit.appendChild(document.createTextNode(" because these feeds do not allow cross-origin reads."));
+    body.appendChild(credit);
+    view.appendChild(body);
+    stage.appendChild(view);
+    if (!state.news && !state.newsBusy && !state.newsError) loadNews(state.newsId);
+  }
+  function loadNews(id) {
+    var feed = FEEDS[0];
+    for (var i = 0; i < FEEDS.length; i++) if (FEEDS[i].id === id) feed = FEEDS[i];
+    state.newsId = feed.id;
+    state.newsBusy = true;
+    state.newsError = "";
+    if (state.view === "briefing") renderView();
+    fetch("https://api.rss2json.com/v1/api.json?count=12&rss_url=" + encodeURIComponent(feed.url))
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        if (!data || data.status !== "ok" || !data.items) throw new Error("bad");
+        state.news = { title: (data.feed && data.feed.title) || feed.name, items: data.items.slice(0, 12) };
+        state.newsBusy = false;
+        if (state.view === "briefing") renderView();
+      })
+      .catch(function () {
+        state.newsBusy = false;
+        state.newsError = "Could not read this feed from the browser.";
+        if (state.view === "briefing") renderView();
+      });
+  }
+  function safeUrl(url) {
+    if (typeof url !== "string") return "";
+    if (url.indexOf("https://") === 0 || url.indexOf("http://") === 0) return url;
+    return "";
+  }
+  function renderNotes() {
+    var view = el("section", { class: "view" });
+    view.appendChild(viewHead("Notes"));
+    var body = el("div", { class: "view-body" });
+    body.appendChild(el("p", { class: "lede" }, "Saved in this browser only. They do not sync."));
+    if (state.noteId) renderEditor(body);
+    else renderNoteList(body);
+    view.appendChild(body);
+    stage.appendChild(view);
+  }
+  function renderNoteList(body) {
+    body.appendChild(el("button", { class: "btn", type: "button", "data-action": "note-new" }, "New note"));
+    var list = readNotes().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
+    if (!list.length) body.appendChild(el("p", { class: "empty" }, "No notes yet."));
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i];
+      var b = el("button", { class: "note", type: "button", "data-action": "note-open", "data-id": n.id });
+      b.appendChild(el("strong", null, n.title || "Untitled"));
+      b.appendChild(el("span", { style: "display:block;color:#a1a1a6;font-size:14px" }, clip(n.body, 80)));
+      body.appendChild(b);
+    }
+  }
+  function renderEditor(body) {
+    var current = { id: "", title: "", body: "" };
+    if (state.noteId !== "new") {
+      var list = readNotes();
+      for (var i = 0; i < list.length; i++) if (list[i].id === state.noteId) current = list[i];
+    }
+    var title = el("input", { class: "field", id: "note-title", maxlength: "80", placeholder: "Title", "aria-label": "Title" });
+    title.value = current.title || "";
+    var area = el("textarea", { id: "note-body", maxlength: "4000", placeholder: "Note", "aria-label": "Note" });
+    area.value = current.body || "";
+    body.appendChild(title);
+    body.appendChild(area);
+    if (state.noteError) body.appendChild(el("p", { class: "error" }, state.noteError));
+    var actions = el("div", { class: "row-actions", style: "margin-top:12px" });
+    actions.appendChild(el("button", { class: "btn", type: "button", "data-action": "note-save" }, "Save"));
+    if (state.noteId !== "new") actions.appendChild(el("button", { class: "btn", type: "button", "data-action": "note-delete" }, "Delete"));
+    actions.appendChild(el("button", { class: "btn", type: "button", "data-action": "note-back" }, "Back"));
+    body.appendChild(actions);
+  }
+  function saveNote() {
+    var title = document.getElementById("note-title");
+    var area = document.getElementById("note-body");
+    var t = title ? title.value.replace(/^\s+|\s+$/g, "") : "";
+    var b = area ? area.value.replace(/^\s+|\s+$/g, "") : "";
+    if (!t && !b) { state.noteId = null; renderView(); return; }
+    try {
+      var list = readNotes();
+      var id = state.noteId === "new" ? "n" + Date.now().toString(36) : state.noteId;
+      var next = { id: id, title: t || "Untitled", body: b, updated: Date.now() };
+      var found = false;
+      for (var i = 0; i < list.length; i++) if (list[i].id === id) { list[i] = next; found = true; }
+      if (!found) list.push(next);
+      writeNotes(list);
+      state.noteId = null;
+      state.noteError = "";
+      renderView();
+    } catch (e) {
+      state.noteError = "This browser blocked local storage.";
+      renderView();
+    }
+  }
+  function deleteNote() {
+    try {
+      var list = readNotes().filter(function (n) { return n.id !== state.noteId; });
+      writeNotes(list);
+      state.noteId = null;
+      renderView();
+    } catch (e) {
+      state.noteError = "This browser blocked local storage.";
+      renderView();
+    }
+  }
+  function togglePanel(open) {
+    state.panel = open;
+    if (open && state.feed) {
+      state.seen = feedId(state.feed);
+      storeSet("nexus8.seen", state.seen);
+    }
+    renderPanel();
+    renderStatus();
+  }
+  function renderPanel() {
+    clear(panel);
+    panel.hidden = !state.panel;
+    var bell = document.getElementById("bell");
+    if (bell) bell.setAttribute("aria-expanded", state.panel ? "true" : "false");
+    if (!state.panel) return;
+    var head = el("div", { class: "panel-head" });
+    head.appendChild(el("h2", null, "Notifications"));
+    head.appendChild(el("button", { class: "btn", type: "button", "data-action": "panel-close" }, "Close"));
+    panel.appendChild(head);
+    if (!state.feed) panel.appendChild(el("p", { class: "empty" }, "Waiting for message.json."));
+    else {
+      var card = el("div", { class: "card" });
+      card.appendChild(el("strong", null, clip(state.feed.message, 280)));
+      if (state.feed.detail) card.appendChild(el("p", null, clip(state.feed.detail, 600)));
+      panel.appendChild(card);
+      var extras = state.feed.notifications;
+      if (Array.isArray(extras)) {
+        for (var i = 0; i < extras.length && i < 8; i++) {
+          var extra = el("div", { class: "card" });
+          extra.appendChild(el("strong", null, clip(extras[i] && extras[i].title, 120)));
+          if (extras[i] && extras[i].body) extra.appendChild(el("p", null, clip(extras[i].body, 400)));
+          panel.appendChild(extra);
+        }
+      }
+    }
+    var when = state.feedAt ? "Checked " + new Date(state.feedAt).toLocaleTimeString() : "Not checked yet";
+    panel.appendChild(el("p", { class: "attrib" }, when + " · " + feedWord()));
+    panel.appendChild(el("button", { class: "btn", type: "button", "data-action": "poll" }, "Check now"));
+    panel.appendChild(el("p", { class: "attrib" }, "Commit message.json to send a line to this screen."));
+    panel.appendChild(el("a", { href: "v7/" }, "Open the NEXUS 7 page"));
+  }
+  function feedWord() {
+    if (state.feedStatus === "live") return "Live";
+    if (state.feedStatus === "stale") return "Stale";
+    if (state.feedStatus === "reconnecting") return "Reconnecting";
+    if (state.feedStatus === "offline") return "Offline";
+    return "Connecting";
+  }
+  function feedColor() {
+    if (state.feedStatus === "live") return "#30d158";
+    if (state.feedStatus === "offline") return "#ff453a";
+    if (state.feedStatus === "stale" || state.feedStatus === "reconnecting") return "#ffd60a";
+    return "#8e8e93";
+  }
+  function renderStatus() {
+    var label = document.getElementById("feed-label");
+    var dot = document.getElementById("feed-dot");
+    if (label) label.textContent = feedWord();
+    if (dot) dot.style.background = feedColor();
+    var badge = document.getElementById("bell-badge");
+    var unseen = !!(state.feed && feedId(state.feed) !== state.seen);
+    if (badge) badge.hidden = !unseen;
+    var sub = document.getElementById("signal-sub");
+    if (sub && state.feed) sub.textContent = clip(state.feed.message, 80);
+    if (state.panel && state.feed) {
+      var id = feedId(state.feed);
+      if (id !== state.seen) {
+        state.seen = id;
+        storeSet("nexus8.seen", id);
+        if (badge) badge.hidden = true;
+      }
+      renderPanel();
+    }
+  }
+  function tick() {
+    var clock = document.getElementById("clock");
+    if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (state.feedAt && Date.now() - state.feedAt > 90000 && state.feedStatus === "live") {
+      state.feedStatus = "stale";
+      renderStatus();
+    }
+  }
+  function poll() {
+    var x = new XMLHttpRequest();
+    x.open("GET", "message.json?t=" + Date.now(), true);
+    x.timeout = 8000;
+    x.onload = function () {
+      if (x.status !== 200) { pollFail(); return; }
+      try {
+        var m = JSON.parse(x.responseText);
+        if (!m || typeof m.message !== "string") throw new Error("bad");
+        state.feed = m;
+        state.feedAt = Date.now();
+        state.feedStatus = "live";
+        renderStatus();
+      } catch (e) { pollFail(); }
+    };
+    x.onerror = x.ontimeout = pollFail;
+    x.send();
+  }
+  function pollFail() {
+    state.feedStatus = state.feedAt ? "reconnecting" : "offline";
+    renderStatus();
+  }
+  function boot() {
+    build();
+    var h = (location.hash || "#home").replace("#", "");
+    if (h === "weather" || h === "briefing" || h === "notes") state.view = h;
+    renderView();
+    renderPanel();
+    tick();
+    setInterval(tick, 1000);
+    poll();
+    setInterval(poll, 20000);
+    window.addEventListener("hashchange", onHash);
+  }
+  boot();
+})();
