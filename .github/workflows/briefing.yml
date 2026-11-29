@@ -1,0 +1,30 @@
+name: Briefing cache
+
+on:
+  schedule:
+    - cron: "8,38 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node scripts/fetch-briefing.mjs
+      - name: Commit snapshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/briefing.json data/quotes.json
+          if git diff --staged --quiet; then
+            echo "No briefing changes."
+            exit 0
+          fi
+          git commit -m "Update briefing and quote cache"
+          git push

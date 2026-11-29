@@ -111,16 +111,16 @@ test("phone layout fits and an invalid invite cannot replace an existing pairing
   await expect(page.getByRole("button", { name: "Show pairing code" })).toBeVisible();
 });
 
-test("saved headlines survive a failed refresh and existing NEXUS 8 notes still open", async ({ page }) => {
+test("cached briefing survives a failed live refresh and existing notes still open", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("nexus8.notes", JSON.stringify([{ id: "old-note", title: "Earlier parking level", body: "P2", updated: 7 }]));
-    localStorage.setItem("nexus9.news.bbc", JSON.stringify({ title: "BBC World", at: Date.now() - 86400000,
-      items: [{ title: "Previously saved headline", link: "https://www.bbc.com/news", pubDate: "" }] }));
   });
-  await page.route("**/api.rss2json.com/**", route => route.abort());
+  for (const pattern of ["**/api.coingecko.com/**", "**/quote.cnbc.com/**", "**/public.api.bsky.app/**", "**/arctic-shift.photon-reddit.com/**"]) {
+    await page.route(pattern, route => route.abort());
+  }
   await page.goto("/");
-  await expect(page.locator("#headlines")).toContainText("Saved");
-  await expect(page.locator("#headlines")).toContainText("Previously saved headline");
+  await expect(page.locator("#headlines")).toContainText("Updated");
+  await expect(page.locator("#headlines .headline")).toHaveCount(3);
   await page.locator("#dock").getByRole("button", { name: "Notes" }).click();
   await page.getByRole("button", { name: /Earlier parking level/ }).click();
   await expect(page.locator("#note-body")).toHaveValue("P2");

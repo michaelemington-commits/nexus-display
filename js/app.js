@@ -1,11 +1,6 @@
 (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
-  var FEEDS = [
-    { id: "bbc", name: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
-    { id: "guardian", name: "Guardian", url: "https://www.theguardian.com/world/rss" },
-    { id: "npr", name: "NPR", url: "https://feeds.npr.org/1004/rss.xml" }
-  ];
   var ICONS = {
     home: ["M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"],
     weather: ["M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", "M12 2.5v2M12 19.5v2M4.8 4.8l1.4 1.4M17.8 17.8l1.4 1.4M2.5 12h2M19.5 12h2M4.8 19.2l1.4-1.4M17.8 6.2l1.4-1.4"],
@@ -41,11 +36,17 @@
     loopTimer: null,
     ox: 0,
     oy: 0,
-    news: null,
-    newsId: "bbc",
-    newsError: "",
-    newsBusy: false,
-    newsRequest: 0,
+    feedPack: null,
+    feedItems: [],
+    feedNotes: [],
+    feedAt: 0,
+    feedBusy: false,
+    feedError: "",
+    liveGroups: {},
+    liveNotes: {},
+    briefId: "",
+    speech: "idle",
+    quoteBook: {},
     noteId: null,
     noteError: "",
     wxTab: "radar",
@@ -133,7 +134,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.6"));
+    left.appendChild(el("span", { class: "ver" }, "9.7"));
     status.appendChild(left);
     status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
@@ -204,13 +205,12 @@
     if (action === "radar-loop") { setRadarLoop(!state.radarPlaying); return; }
     if (action === "radar-prev") { stepRadar(-1); return; }
     if (action === "radar-next") { stepRadar(1); return; }
-    if (action === "feed") {
-      state.news = null;
-      state.newsError = "";
-      loadNews(node.getAttribute("data-feed"));
-      return;
-    }
-    if (action === "news-retry") { state.newsError = ""; state.news = null; loadNews(state.newsId); return; }
+    if (action === "brief-open") { state.briefId = node.getAttribute("data-id") || ""; if (state.view === "briefing") renderView(); return; }
+    if (action === "brief-close") { state.briefId = ""; if (state.view === "briefing") renderView(); return; }
+    if (action === "brief-play") { playBriefing(); return; }
+    if (action === "brief-pause") { pauseBriefing(); return; }
+    if (action === "brief-stop") { stopBriefing(); return; }
+    if (action === "brief-retry") { loadBriefing(); loadQuotes(); return; }
     if (action === "pick-place") {
       var idx = Number(node.getAttribute("data-i"));
       if (state.places[idx]) choosePlace(state.places[idx]);
@@ -375,6 +375,7 @@
   }
   function renderHome() {
     var home = el("div", { class: "home" });
+    home.appendChild(el("div", { class: "ticker", id: "ticker", "aria-label": "Market ticker" }));
     var grid = el("div", { class: "bento" });
     var timeCard = el("div", { class: "card tile tile-clock" });
     timeCard.appendChild(el("div", { class: "clock-xl", id: "clock" }, ""));
@@ -405,6 +406,7 @@
     paintHomeWeather();
     paintHomeAlerts();
     paintHomeNews();
+    paintTicker();
     paintHomeCam();
     if (!state.roadsTried) loadRoads();
     applySky();
@@ -497,23 +499,24 @@
     clear(box);
     var head = el("div", { class: "news-heading" });
     head.appendChild(el("h2", null, "Headlines"));
-    if (state.news && state.news.at) {
-      var when = new Date(state.news.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-      head.appendChild(el("span", { class: "subtle" }, (state.newsBusy || state.newsError ? "Saved " : "Updated ") + when));
+    if (state.feedAt) {
+      var when = new Date(state.feedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      head.appendChild(el("span", { class: "subtle" }, "Updated " + when));
     }
     box.appendChild(head);
-    if (state.news && state.news.items && state.news.items.length) {
-      state.news.items.slice(0, 3).forEach(function (item) {
+    var picks = homePicks(state.feedItems);
+    if (picks.length) {
+      picks.forEach(function (item) {
         var href = safeUrl(item.link);
         var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
-        row.appendChild(el("small", null, state.news.title || "Publisher"));
-        row.appendChild(el("span", null, clip(item.title, 140)));
+        row.appendChild(el("small", null, item.short || item.source || "Source"));
+        row.appendChild(el("span", null, clip(plainText(item.title), 140)));
         box.appendChild(row);
       });
     } else {
       var placeholder = el("div", { class: "feed-placeholder" });
-      placeholder.appendChild(el("p", null, state.newsError ? "Headlines are unavailable." : "Loading headlines…"));
-      if (state.newsError) placeholder.appendChild(el("button", { class: "text-btn", type: "button", "data-go": "briefing" }, "Open Briefing"));
+      placeholder.appendChild(el("p", null, state.feedError ? "Headlines are unavailable." : "Loading headlines…"));
+      if (state.feedError) placeholder.appendChild(el("button", { class: "text-btn", type: "button", "data-go": "briefing" }, "Open Briefing"));
       else {
         for (var i = 0; i < 3; i++) placeholder.appendChild(el("div", { class: "loading-line", "aria-hidden": "true" }));
       }
@@ -946,77 +949,480 @@
     view.appendChild(body);
     stage.appendChild(view);
   }
+  function plainText(value) {
+    return String(value || "").replace(/&nbsp;|&#160;/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function money(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return "—";
+    if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+    return n.toFixed(2);
+  }
+  function ageLabel(item) {
+    if (!item || !item.dated) return "snapshot";
+    var t = Date.parse(item.published);
+    if (!isFinite(t)) return "snapshot";
+    var mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (mins < 2) return "just now";
+    if (mins < 60) return mins + "m";
+    var hours = Math.round(mins / 60);
+    if (hours < 36) return hours + "h";
+    return Math.round(hours / 24) + "d";
+  }
+  function normTitle(value) {
+    return plainText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function dedupeFeed(list) {
+    var out = [];
+    var seen = [];
+    for (var i = 0; i < list.length; i++) {
+      var key = normTitle(list[i] && list[i].title);
+      if (key.length < 8) continue;
+      var dup = false;
+      for (var j = 0; j < seen.length; j++) {
+        if (seen[j] === key || (key.length > 28 && (seen[j].indexOf(key) >= 0 || key.indexOf(seen[j]) >= 0))) { dup = true; break; }
+      }
+      if (dup) continue;
+      seen.push(key);
+      out.push(list[i]);
+    }
+    return out;
+  }
+  function rebuildFeed() {
+    var pack = state.feedPack || { items: [], notes: [] };
+    var items = [];
+    var cached = pack.items || [];
+    for (var i = 0; i < cached.length; i++) {
+      if (cached[i] && state.liveGroups[cached[i].group]) continue;
+      items.push(cached[i]);
+    }
+    for (var group in state.liveGroups) {
+      if (Object.prototype.hasOwnProperty.call(state.liveGroups, group) && state.liveGroups[group]) {
+        items = items.concat(state.liveGroups[group]);
+      }
+    }
+    items = dedupeFeed(items);
+    items.sort(function (a, b) {
+      return (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0);
+    });
+    state.feedItems = items;
+    var notes = [];
+    var cachedNotes = pack.notes || [];
+    for (var n = 0; n < cachedNotes.length; n++) {
+      if (cachedNotes[n] && state.liveNotes[cachedNotes[n].source]) continue;
+      notes.push(cachedNotes[n]);
+    }
+    for (var name in state.liveNotes) {
+      if (Object.prototype.hasOwnProperty.call(state.liveNotes, name)) notes.unshift(state.liveNotes[name]);
+    }
+    state.feedNotes = notes;
+  }
+  function publishFeed() {
+    rebuildFeed();
+    if (state.view === "home") paintHomeNews();
+    else if (state.view === "briefing" && state.speech === "idle") renderView();
+  }
+  function homePicks(items) {
+    var picks = [];
+    var used = {};
+    function take(section) {
+      for (var i = 0; i < items.length; i++) {
+        if (used[i]) continue;
+        if (section && items[i].section !== section) continue;
+        used[i] = 1;
+        picks.push(items[i]);
+        return;
+      }
+    }
+    take("world");
+    take("local");
+    take("social");
+    if (picks.length < 3) take("tech");
+    if (picks.length < 3) take("national");
+    if (picks.length < 3) take("trends");
+    if (picks.length < 3) take("");
+    return picks.slice(0, 3);
+  }
+  function topHeadlines(count) {
+    var items = state.feedItems || [];
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < items.length && out.length < count; i++) {
+      if (seen[items[i].source]) continue;
+      seen[items[i].source] = 1;
+      out.push(items[i]);
+    }
+    for (var j = 0; j < items.length && out.length < count; j++) {
+      if (out.indexOf(items[j]) === -1) out.push(items[j]);
+    }
+    return out;
+  }
+  function orderedQuotes() {
+    var map = {};
+    function take(block, kind) {
+      if (!block || !block.items) return;
+      for (var i = 0; i < block.items.length; i++) {
+        var row = block.items[i];
+        if (!row || !row.symbol) continue;
+        map[row.symbol] = {
+          symbol: row.symbol,
+          price: row.price,
+          changePct: row.changePct,
+          kind: kind,
+          live: !!block.live,
+          asOf: block.asOf || "",
+          source: block.source || ""
+        };
+      }
+    }
+    take(state.quoteBook.stocks, "session");
+    take(state.quoteBook.crypto, "24h");
+    var order = ["SPY", "DIA", "QQQ", "BTC", "ETH", "TSLA"];
+    var out = [];
+    for (var i = 0; i < order.length; i++) if (map[order[i]]) out.push(map[order[i]]);
+    return out;
+  }
+  function tickerNote() {
+    var bits = [];
+    var stocks = state.quoteBook.stocks;
+    var crypto = state.quoteBook.crypto;
+    if (stocks) bits.push((stocks.live ? "Live" : "Cached") + " delayed " + (stocks.source || "stocks") + (stocks.asOf ? " · " + stocks.asOf : ""));
+    else bits.push("Stocks unavailable");
+    if (crypto) bits.push((crypto.live ? "Live" : "Cached") + " " + (crypto.source || "crypto") + " 24h");
+    else bits.push("Crypto unavailable");
+    return bits.join(" · ");
+  }
+  function quoteNode(q) {
+    var pct = Number(q.changePct);
+    var cls = "quote";
+    if (pct > 0.05) cls += " up";
+    else if (pct < -0.05) cls += " down";
+    var sign = pct > 0 ? "+" : "";
+    var name = q.kind === "24h" ? q.symbol + " 24h" : q.symbol;
+    return el("span", { class: cls }, name + " " + money(q.price) + " " + sign + pct.toFixed(2) + "%");
+  }
+  function paintTicker() {
+    var box = document.getElementById("ticker");
+    if (!box) return;
+    var quotes = orderedQuotes();
+    var note = tickerNote();
+    var sig = note + "|" + quotes.map(function (q) { return q.symbol + ":" + q.price + ":" + q.changePct + ":" + q.live; }).join(",");
+    if (box.getAttribute("data-sig") === sig) return;
+    box.setAttribute("data-sig", sig);
+    clear(box);
+    var track = el("div", { class: "ticker-track" });
+    function fill(hidden) {
+      var group = el("div", { class: "ticker-group" });
+      if (hidden) group.setAttribute("aria-hidden", "true");
+      group.appendChild(el("span", { class: "quote-meta" }, note));
+      if (!quotes.length) group.appendChild(el("span", { class: "quote-meta" }, "Quotes are not loaded"));
+      for (var i = 0; i < quotes.length; i++) group.appendChild(quoteNode(quotes[i]));
+      track.appendChild(group);
+    }
+    fill(false);
+    fill(true);
+    box.appendChild(track);
+  }
+  function quoteNumber(value) {
+    var n = Number(String(value == null ? "" : value).replace(/[^0-9.+-]/g, ""));
+    return isFinite(n) ? n : null;
+  }
+  function loadQuotes() {
+    fetch("data/quotes.json?t=" + Math.floor(Date.now() / 600000))
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        if (data && data.stocks && !state.quoteBook.stocks) state.quoteBook.stocks = data.stocks;
+        if (data && data.crypto && !state.quoteBook.crypto) state.quoteBook.crypto = data.crypto;
+        paintTicker();
+      })
+      .catch(function () { paintTicker(); });
+    fetch("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=SPY%7CDIA%7CQQQ%7CTSLA&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1")
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var rows = data && data.FormattedQuoteResult && data.FormattedQuoteResult.FormattedQuote;
+        if (!rows || !rows.length) throw new Error("empty");
+        var items = [];
+        var asOf = "";
+        for (var i = 0; i < rows.length; i++) {
+          var price = quoteNumber(rows[i].last);
+          var changePct = quoteNumber(rows[i].change_pct);
+          if (!asOf && rows[i].last_timedate) asOf = String(rows[i].last_timedate);
+          if (!rows[i].symbol || price == null || changePct == null) continue;
+          items.push({ symbol: rows[i].symbol, price: price, changePct: changePct });
+        }
+        if (items.length < 4) throw new Error("short");
+        state.quoteBook.stocks = { source: "CNBC public quote", delayed: true, asOf: asOf, items: items, live: true };
+        state.liveNotes.Stocks = { source: "Stocks", status: "live", detail: "CNBC public quote, delayed" + (asOf ? ", as of " + asOf : "") + ". Stooq is blocked by a bot check." };
+        rebuildFeed();
+        paintTicker();
+      })
+      .catch(function () {});
+    fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true")
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var items = [
+          { symbol: "BTC", price: quoteNumber(data.bitcoin && data.bitcoin.usd), changePct: quoteNumber(data.bitcoin && data.bitcoin.usd_24h_change) },
+          { symbol: "ETH", price: quoteNumber(data.ethereum && data.ethereum.usd), changePct: quoteNumber(data.ethereum && data.ethereum.usd_24h_change) }
+        ].filter(function (row) { return row.price != null && row.changePct != null; });
+        if (items.length < 2) throw new Error("short");
+        state.quoteBook.crypto = { source: "CoinGecko", delayed: false, window: "24h", items: items, live: true };
+        state.liveNotes.Crypto = { source: "Crypto", status: "live", detail: "CoinGecko public price. The percent is the last 24 hours, not a stock-session change." };
+        paintTicker();
+      })
+      .catch(function () {});
+  }
+  function loadLiveSocial() {
+    var feed = encodeURIComponent("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot");
+    fetch("https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?limit=6&feed=" + feed)
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var rows = [];
+        var list = data && data.feed ? data.feed : [];
+        for (var i = 0; i < list.length; i++) {
+          var post = list[i] && list[i].post;
+          var record = post && post.record;
+          if (!post || !record || !record.text) continue;
+          var author = post.author || {};
+          var id = String(post.uri || "").split("/").pop();
+          rows.push({
+            id: "bsky-live-" + id,
+            source: "Bluesky What's Hot",
+            short: "Bluesky",
+            section: "social",
+            group: "bluesky",
+            title: clip(plainText(record.text), 240),
+            summary: (author.displayName || author.handle || "Bluesky") + (author.handle ? " @" + author.handle : ""),
+            link: author.handle && id ? "https://bsky.app/profile/" + author.handle + "/post/" + id : "https://bsky.app",
+            published: record.createdAt || "",
+            dated: !!record.createdAt,
+            live: true
+          });
+        }
+        if (!rows.length) throw new Error("empty");
+        state.liveGroups.bluesky = rows;
+        state.liveNotes.Bluesky = { source: "Bluesky", status: "live", detail: "What's Hot from the public Bluesky API. No login." };
+        publishFeed();
+      })
+      .catch(function () {});
+    ["news", "michigan", "technology"].forEach(function (sub) {
+      var before = Math.floor(Date.now() / 1000) - 6 * 3600;
+      var after = before - 24 * 3600;
+      var short = sub === "michigan" ? "r/mich" : sub === "technology" ? "r/tech" : "r/news";
+      fetch("https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=" + sub + "&limit=80&sort=desc&after=" + after + "&before=" + before)
+        .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+        .then(function (data) {
+          var rows = (data && data.data ? data.data : []).filter(function (row) {
+            return row && row.title && row.selftext !== "[removed]";
+          }).sort(function (a, b) { return (b.score || 0) - (a.score || 0); }).slice(0, 4).map(function (row) {
+            var published = row.created_utc ? new Date(row.created_utc * 1000).toISOString() : "";
+            return {
+              id: "reddit-live-" + sub + "-" + row.id,
+              source: "r/" + sub + " via Arctic Shift",
+              short: short,
+              section: "social",
+              group: "reddit-" + sub,
+              title: clip(plainText(row.title), 240),
+              summary: clip(plainText(row.selftext || ""), 500),
+              link: row.permalink ? "https://www.reddit.com" + row.permalink : safeUrl(row.url || ""),
+              published: published,
+              dated: !!published,
+              live: true
+            };
+          });
+          if (!rows.length) throw new Error("empty");
+          state.liveGroups["reddit-" + sub] = rows;
+          state.liveNotes["r/" + sub] = { source: "r/" + sub, status: "live", detail: "Reddit's own JSON is blocked. These are higher-score posts Arctic Shift archived from the previous day, not Reddit's official Top list." };
+          publishFeed();
+        })
+        .catch(function () {});
+    });
+  }
+  function loadBriefing() {
+    state.feedBusy = true;
+    fetch("data/briefing.json?t=" + Math.floor(Date.now() / 600000))
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        state.feedPack = data && data.items ? data : { items: [], notes: [] };
+        state.feedAt = Date.parse(data && data.fetchedAt) || Date.now();
+        state.feedBusy = false;
+        state.feedError = "";
+        publishFeed();
+        loadLiveSocial();
+      })
+      .catch(function () {
+        state.feedBusy = false;
+        if (!state.feedPack) state.feedError = "The saved briefing did not load.";
+        publishFeed();
+        loadLiveSocial();
+      });
+  }
+  function speakSymbol(symbol) {
+    if (symbol === "TSLA") return "Tesla";
+    if (symbol === "BTC") return "Bitcoin";
+    if (symbol === "ETH") return "Ethereum";
+    if (symbol === "QQQ") return "Q Q Q";
+    if (symbol === "DIA") return "D I A";
+    if (symbol === "SPY") return "S P Y";
+    return symbol;
+  }
+  function speakChange(pct) {
+    var n = Math.abs(Number(pct) || 0).toFixed(1);
+    if (pct > 0.05) return "up " + n + " percent";
+    if (pct < -0.05) return "down " + n + " percent";
+    return "flat";
+  }
+  function briefingSpeech() {
+    var parts = ["Briefing."];
+    var quotes = orderedQuotes();
+    if (!quotes.length) parts.push("Quotes are not loaded.");
+    else {
+      parts.push("Quotes.");
+      for (var i = 0; i < quotes.length; i++) {
+        var q = quotes[i];
+        parts.push(speakSymbol(q.symbol) + " " + speakChange(q.changePct) + (q.kind === "24h" ? " over 24 hours" : "") + ".");
+      }
+    }
+    if (state.place && state.wx && state.wx.current) {
+      parts.push("Weather. " + placeLabel(state.place) + ", " + Math.round(Number(state.wx.current.temperature_2m)) + " degrees, " + sky(state.wx.current.weather_code) + ".");
+    } else parts.push("Weather is not loaded.");
+    var headlines = topHeadlines(5);
+    parts.push(headlines.length ? "Headlines." : "No headlines are loaded.");
+    for (var h = 0; h < headlines.length; h++) parts.push("From " + headlines[h].source + ". " + clip(plainText(headlines[h].title), 180) + ".");
+    return parts.join(" ");
+  }
+  function paintSpeech() {
+    var play = document.getElementById("brief-play");
+    var pause = document.getElementById("brief-pause");
+    if (play) play.textContent = state.speech === "playing" ? "Playing" : "Play briefing";
+    if (pause) pause.textContent = state.speech === "paused" ? "Resume" : "Pause";
+  }
+  function playBriefing() {
+    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
+      state.speech = "missing";
+      renderView();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    var utter = new window.SpeechSynthesisUtterance(briefingSpeech());
+    utter.lang = "en-US";
+    utter.rate = 1;
+    utter.onend = function () { state.speech = "idle"; paintSpeech(); };
+    utter.onerror = function () { state.speech = "idle"; paintSpeech(); };
+    state.speech = "playing";
+    window.speechSynthesis.speak(utter);
+    paintSpeech();
+  }
+  function pauseBriefing() {
+    if (!window.speechSynthesis) return;
+    if (state.speech === "playing") {
+      window.speechSynthesis.pause();
+      state.speech = "paused";
+    } else if (state.speech === "paused") {
+      window.speechSynthesis.resume();
+      state.speech = "playing";
+    }
+    paintSpeech();
+  }
+  function stopBriefing() {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    state.speech = "idle";
+    paintSpeech();
+  }
+  function findBrief(id) {
+    var items = state.feedItems || [];
+    for (var i = 0; i < items.length; i++) if (items[i].id === id) return items[i];
+    return null;
+  }
+  function drawQr(canvas, text) {
+    if (!canvas || !text || typeof qrcode !== "function") return;
+    var qr = qrcode(0, "M");
+    qr.addData(text, "Byte");
+    qr.make();
+    var count = qr.getModuleCount();
+    var scale = Math.max(3, Math.min(6, Math.floor(168 / count)));
+    canvas.width = count * scale;
+    canvas.height = count * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#111111";
+    for (var y = 0; y < count; y++) {
+      for (var x = 0; x < count; x++) {
+        if (qr.isDark(y, x)) ctx.fillRect(x * scale, y * scale, scale, scale);
+      }
+    }
+  }
   function renderBriefing() {
     var view = el("section", { class: "view" });
     view.appendChild(viewHead("Briefing"));
     var body = el("div", { class: "view-body" });
-    body.appendChild(el("p", { class: "lede" }, "Choose a publisher to read its latest headlines."));
-    var chips = el("div", { class: "chips" });
-    for (var i = 0; i < FEEDS.length; i++) {
-      var f = FEEDS[i];
-      var chip = el("button", { class: state.newsId === f.id ? "chip is-on" : "chip", type: "button", "data-action": "feed", "data-feed": f.id }, f.name);
-      chips.appendChild(chip);
+    body.appendChild(el("div", { class: "ticker", id: "ticker", "aria-label": "Market ticker" }));
+    var controls = el("div", { class: "brief-controls" });
+    if (state.speech === "missing") {
+      controls.appendChild(el("p", { class: "meta" }, "This browser has no speechSynthesis, so the briefing cannot be read aloud."));
+    } else {
+      controls.appendChild(el("button", { class: "btn primary", id: "brief-play", type: "button", "data-action": "brief-play" }, state.speech === "playing" ? "Playing" : "Play briefing"));
+      controls.appendChild(el("button", { class: "btn", id: "brief-pause", type: "button", "data-action": "brief-pause" }, state.speech === "paused" ? "Resume" : "Pause"));
+      controls.appendChild(el("button", { class: "btn", id: "brief-stop", type: "button", "data-action": "brief-stop" }, "Stop"));
     }
-    body.appendChild(chips);
-    if (state.newsBusy) body.appendChild(el("p", { class: "meta" }, "Loading headlines…"));
-    if (state.newsError) {
-      body.appendChild(el("p", { class: "error" }, state.newsError));
-      body.appendChild(el("button", { class: "btn", type: "button", "data-action": "news-retry" }, "Try again"));
-      body.appendChild(el("p", { class: "attrib" }, "If the converter is blocked, open the publisher directly."));
-      body.appendChild(el("a", { class: "story", href: "https://www.bbc.com/news/world", target: "_blank", rel: "noopener noreferrer" }, "BBC World"));
-    }
-    if (state.news && state.news.items) {
-      for (var j = 0; j < state.news.items.length; j++) {
-        var item = state.news.items[j];
-        var href = safeUrl(item.link);
-        var row = href ? el("a", { class: "story", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "story" });
-        row.appendChild(el("strong", null, clip(item.title, 180)));
-        row.appendChild(el("span", null, (state.news.title || "RSS") + (item.pubDate ? " · " + item.pubDate : "")));
-        body.appendChild(row);
+    body.appendChild(controls);
+    var open = state.briefId ? findBrief(state.briefId) : null;
+    if (open) {
+      body.appendChild(el("button", { class: "btn", type: "button", "data-action": "brief-close" }, "Back to briefing"));
+      var card = el("article", { class: "story feed-detail" });
+      var meta = el("p", { class: "feed-meta" });
+      meta.appendChild(el("span", null, open.source));
+      meta.appendChild(el("span", null, ageLabel(open) + (open.live ? " · live" : " · cached")));
+      card.appendChild(meta);
+      card.appendChild(el("h2", null, plainText(open.title)));
+      card.appendChild(el("p", null, plainText(open.summary) || "This source did not include a summary."));
+      var href = safeUrl(open.link);
+      if (href) {
+        card.appendChild(el("a", { class: "roads-open", href: href, target: "_blank", rel: "noopener noreferrer" }, "Open story"));
+        var qrWrap = el("div", { class: "brief-qr" });
+        var canvas = el("canvas", { id: "brief-qr", role: "img", "aria-label": "QR code for this story" });
+        qrWrap.appendChild(canvas);
+        qrWrap.appendChild(el("p", { class: "attrib" }, "Scan to open the same link."));
+        card.appendChild(qrWrap);
+        body.appendChild(card);
+        stage.appendChild(view);
+        view.appendChild(body);
+        drawQr(canvas, href);
+      } else {
+        card.appendChild(el("p", { class: "meta" }, "This item has no link."));
+        body.appendChild(card);
+        view.appendChild(body);
+        stage.appendChild(view);
       }
+    } else {
+      if (state.feedBusy && !state.feedItems.length) body.appendChild(el("p", { class: "meta" }, "Loading the briefing…"));
+      if (state.feedError) {
+        body.appendChild(el("p", { class: "error" }, state.feedError));
+        body.appendChild(el("button", { class: "btn", type: "button", "data-action": "brief-retry" }, "Try again"));
+      }
+      var list = state.feedItems.slice(0, 24);
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        var button = el("button", { class: "story feed-card", type: "button", "data-action": "brief-open", "data-id": item.id });
+        var line = el("span", { class: "feed-meta" });
+        line.appendChild(el("span", null, item.source));
+        line.appendChild(el("span", null, ageLabel(item) + (item.live ? " · live" : " · cached")));
+        button.appendChild(line);
+        button.appendChild(el("strong", null, clip(plainText(item.title), 180)));
+        body.appendChild(button);
+      }
+      var notes = el("div", { class: "source-notes" });
+      notes.appendChild(el("h2", null, "What actually loaded"));
+      var report = state.feedNotes || [];
+      if (!report.length) notes.appendChild(el("p", null, "The source report has not arrived yet."));
+      for (var r = 0; r < report.length; r++) {
+        notes.appendChild(el("p", null, report[r].source + " — " + report[r].status + ". " + report[r].detail));
+      }
+      body.appendChild(notes);
+      view.appendChild(body);
+      stage.appendChild(view);
     }
-    var credit = el("p", { class: "attrib" });
-    credit.appendChild(document.createTextNode("Headlines stay on the publisher’s site. The browser reads them through "));
-    credit.appendChild(el("a", { href: "https://rss2json.com/", target: "_blank", rel: "noopener noreferrer" }, "rss2json"));
-    credit.appendChild(document.createTextNode(" because these feeds do not allow cross-origin reads."));
-    body.appendChild(credit);
-    view.appendChild(body);
-    stage.appendChild(view);
-    if (!state.news && !state.newsBusy && !state.newsError) loadNews(state.newsId);
-  }
-  function loadNews(id) {
-    var feed = FEEDS[0];
-    for (var i = 0; i < FEEDS.length; i++) if (FEEDS[i].id === id) feed = FEEDS[i];
-    var request = ++state.newsRequest;
-    state.newsId = feed.id;
-    try {
-      var saved = JSON.parse(storeGet("nexus9.news." + feed.id) || "null");
-      state.news = saved && saved.at && Array.isArray(saved.items) ? saved : null;
-    } catch (err) { state.news = null; }
-    state.newsBusy = true;
-    state.newsError = "";
-    if (state.view === "briefing") renderView();
-    else if (state.view === "home") paintHomeNews();
-    fetch("https://api.rss2json.com/v1/api.json?count=12&rss_url=" + encodeURIComponent(feed.url))
-      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
-      .then(function (data) {
-        if (request !== state.newsRequest) return;
-        if (!data || data.status !== "ok" || !Array.isArray(data.items) || !data.items.length) throw new Error("bad");
-        state.news = { title: feed.name, at: Date.now(), items: data.items.slice(0, 12).map(function (i) {
-          return { title: clip(i.title, 240), link: safeUrl(i.link), pubDate: clip(i.pubDate, 80) };
-        }) };
-        storeSet("nexus9.news." + feed.id, JSON.stringify(state.news));
-        state.newsBusy = false;
-        if (state.view === "briefing") renderView();
-        else if (state.view === "home") paintHomeNews();
-      })
-      .catch(function () {
-        if (request !== state.newsRequest) return;
-        state.newsBusy = false;
-        state.newsError = state.news ? "Refresh unavailable. Showing the saved headlines." : "Could not read this feed from the browser.";
-        if (state.view === "briefing") renderView();
-        else if (state.view === "home") paintHomeNews();
-      });
+    paintTicker();
   }
   function safeUrl(url) {
     if (typeof url !== "string") return "";
@@ -1580,7 +1986,6 @@
     }
   }
   function startData() {
-    if (state.view === "home" && !state.news && !state.newsBusy && !state.newsError) loadNews(state.newsId);
     if (weatherStarted || (state.view !== "home" && state.view !== "weather")) return;
     weatherStarted = true;
     if (state.place) loadForecast(); else locate();
@@ -1617,6 +2022,10 @@
     }, 30000);
     link.init();
     startData();
+    loadBriefing();
+    loadQuotes();
+    setInterval(loadBriefing, 10 * 60 * 1000);
+    setInterval(loadQuotes, 10 * 60 * 1000);
     loadAlerts();
     setInterval(loadAlerts, 300000);
     setInterval(function () {

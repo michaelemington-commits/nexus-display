@@ -476,3 +476,55 @@ select.field { color: var(--ink); }
   .headlines { gap: 5px; }
   .headline { min-height: 44px; gap: 1px; }
 }
+#shell .home { min-width: 0; }
+#shell .ticker {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  margin: 0 0 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.22);
+  background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.07));
+  display: flex;
+  align-items: center;
+}
+#shell .ticker-track { display: flex; width: max-content; animation: ticker-move 48s linear infinite; }
+#shell .ticker-group { display: flex; align-items: center; gap: 22px; padding-right: 22px; }
+@keyframes ticker-move { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+#shell .quote, #shell .quote-meta { font-size: 16px; font-weight: 700; white-space: nowrap; }
+#shell .quote-meta { color: #d5d8e0; font-weight: 650; }
+#shell .quote.up { color: #30d158; }
+#shell .quote.down { color: #ff453a; }
+#shell .brief-controls { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+#shell .brief-controls .btn { min-height: 64px; }
+#shell .brief-controls .primary { flex: 1; font-size: 22px; font-weight: 750; }
+#shell .feed-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  min-height: 72px;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(255,255,255,.22);
+  background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,.07));
+  box-shadow: 0 14px 34px rgba(0,0,0,.32);
+}
+#shell .feed-meta { display: flex; justify-content: space-between; gap: 12px; color: #d5d8e0; font-size: 15px; font-weight: 700; }
+#shell .feed-card strong { font-size: 20px; line-height: 1.25; }
+#shell .feed-detail { padding: 14px; margin-top: 8px; }
+#shell .feed-detail h2 { margin: 6px 0 8px; font-size: 28px; line-height: 1.2; }
+#shell .brief-qr { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+#shell .brief-qr canvas { background: #fff; border-radius: 12px; }
+#shell .source-notes { margin-top: 8px; }
+#shell .source-notes h2 { margin: 8px 0; font-size: 18px; }
+#shell .source-notes p { margin: 0 0 8px; color: #d5d8e0; font-size: 15px; line-height: 1.35; }
+#shell .tile-news .headline { grid-template-columns: 108px minmax(0, 1fr); }
+@media (prefers-reduced-motion: reduce) {
+  #shell .ticker-track { animation: none; }
+}

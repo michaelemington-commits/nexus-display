@@ -62,6 +62,44 @@ test("apps, notes, and the message panel", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Hotel/ })).toBeVisible();
 });
 
+test("ticker, mixed briefing, and spoken briefing", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__spoken = [];
+    window.__speech = { paused: false };
+    const synth = {
+      cancel() {},
+      pause() { window.__speech.paused = true; },
+      resume() { window.__speech.paused = false; },
+      speak(utterance) { window.__spoken.push(utterance.text); }
+    };
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, get() { return synth; } });
+  });
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.goto("/");
+  await expect(page.locator("#ticker")).toContainText("SPY", { timeout: 15000 });
+  await expect(page.locator("#headlines .headline")).toHaveCount(3, { timeout: 15000 });
+  const dock = await page.locator("#dock").boundingBox();
+  const headlines = await page.locator("#headlines").boundingBox();
+  expect(headlines.y + headlines.height).toBeLessThanOrEqual(dock.y + 1);
+  const box = await page.evaluate(() => ({
+    sw: document.documentElement.scrollWidth,
+    cw: document.documentElement.clientWidth
+  }));
+  expect(box.sw).toBeLessThanOrEqual(box.cw + 1);
+  await page.locator("#dock").getByRole("button", { name: "Briefing" }).click();
+  await expect(page.getByRole("button", { name: "Play briefing" })).toBeVisible();
+  await expect(page.locator(".feed-card").first()).toBeVisible();
+  await page.getByRole("button", { name: "Play briefing" }).click();
+  const spoken = await page.evaluate(() => window.__spoken.join("\n"));
+  expect(spoken).toMatch(/S P Y|Tesla|Bitcoin/);
+  expect(spoken).toMatch(/Headlines/);
+  await page.getByRole("button", { name: "Pause" }).click();
+  expect(await page.evaluate(() => window.__speech.paused)).toBe(true);
+  await page.locator(".feed-card").first().click();
+  await expect(page.getByRole("link", { name: "Open story" })).toBeVisible();
+  await expect(page.locator("#brief-qr")).toBeVisible();
+});
+
 test("v7 rollback does not print script source", async ({ page }) => {
   await page.goto("/v7/");
   await expect(page.locator("#clock")).not.toHaveText("", { timeout: 4000 });
