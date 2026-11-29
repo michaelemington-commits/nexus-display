@@ -133,7 +133,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.2"));
+    left.appendChild(el("span", { class: "ver" }, "9.3"));
     status.appendChild(left);
     var parked = el("span", { class: "parked" }, "Parked use");
     status.appendChild(parked);
@@ -740,42 +740,40 @@
   }
   function loadRoads() {
     var p = state.place || { lat: 44.7342, lon: -85.1759, name: "Kalkaska" };
-    var jobs = [
-      ["cameras", "https://mdotjboss.state.mi.us/MiDrive/camera/AllForMap"],
-      ["incidents", "https://mdotjboss.state.mi.us/MiDrive/incidents/AllForMap"],
-      ["construction", "https://mdotjboss.state.mi.us/MiDrive/construction/AllForMap"]
-    ];
     state.roadsTried = true;
-    Promise.all(jobs.map(function (job) {
-      return fetch(job[1], { headers: { Accept: "application/json" } }).then(function (r) {
-        if (!r.ok) throw new Error(job[0] + " " + r.status);
-        return r.json().then(function (data) { return [job[0], data]; });
-      });
-    })).then(function (parts) {
+    Promise.all([
+      fetch("data/mdot-cameras.json").then(function (r) { if (!r.ok) throw new Error("cameras"); return r.json(); }),
+      fetch("data/mdot-incidents.json").then(function (r) { if (!r.ok) throw new Error("incidents"); return r.json(); })
+    ]).then(function (files) {
+      var camFile = files[0] || {};
+      var eventFile = files[1] || {};
+      state.roadsAsOf = camFile.fetchedAt || eventFile.fetchedAt || "";
       var cams = [];
-      var events = [];
-      for (var i = 0; i < parts.length; i++) {
-        var kind = parts[i][0];
-        var rows = parts[i][1];
-        if (!rows || !rows.length) continue;
-        for (var j = 0; j < rows.length; j++) {
-          var row = rows[j];
-          if (typeof row.latitude !== "number" || typeof row.longitude !== "number") continue;
-          var dist = milesBetween(p.lat, p.lon, row.latitude, row.longitude);
-          if (kind === "cameras" && row.link) cams.push({ name: row.title || "Camera", dist: dist, link: row.link, id: row.id });
-          if (kind !== "cameras" && dist <= 50) events.push({ name: row.title || kind, dist: dist, kind: kind });
-        }
+      var rows = camFile.cameras || [];
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        if (!row || typeof row.lat !== "number" || typeof row.image !== "string") continue;
+        cams.push({ id: row.id, name: row.name || "Camera", dist: milesBetween(p.lat, p.lon, row.lat, row.lon), link: row.image });
       }
       cams.sort(function (a, b) { return a.dist - b.dist; });
+      var events = [];
+      var evRows = eventFile.events || [];
+      for (var j = 0; j < evRows.length; j++) {
+        var ev = evRows[j];
+        if (!ev || typeof ev.lat !== "number") continue;
+        var dist = milesBetween(p.lat, p.lon, ev.lat, ev.lon);
+        if (dist <= 50) events.push({ name: ev.name || ev.kind, dist: dist, kind: ev.kind || "incident" });
+      }
       events.sort(function (a, b) { return a.dist - b.dist; });
       state.roadsCameras = cams.slice(0, 6);
       state.roadsEvents = events.slice(0, 12);
-      state.roadsNote = state.roadsCameras.length ? "" : "Mi Drive answered, but no camera image links were included.";
+      state.roadsNote = state.roadsCameras.length ? "" : "The road list is here, but it has no camera image links.";
       if (state.view === "roads") renderView();
     }).catch(function () {
       state.roadsCameras = [];
       state.roadsEvents = [];
-      state.roadsNote = "MDOT publishes camera, incident, and construction lists, but this browser cannot read them. Those responses do not allow this website (no cross-origin access). Camera snapshots are not shown.";
+      state.roadsAsOf = "";
+      state.roadsNote = "The saved MDOT list is not on this site yet. Open Mi Drive for the live map. Camera snapshots are not shown.";
       if (state.view === "roads") renderView();
     });
   }
@@ -791,6 +789,7 @@
     body.appendChild(el("p", { class: "lede" }, placeLabel(p) + " · MDOT Mi Drive"));
     var open = el("a", { class: "btn roads-open", href: miDriveUrl(), target: "_blank", rel: "noopener noreferrer" }, "Open Mi Drive map here");
     body.appendChild(open);
+    if (state.roadsAsOf) body.appendChild(el("p", { class: "roads-asof", id: "roads-asof" }, "Data as of " + new Date(state.roadsAsOf).toLocaleString()));
     if (state.roadsNote) body.appendChild(el("p", { class: "roads-note", id: "roads-note" }, state.roadsNote));
     if (state.roadsEvents.length) {
       body.appendChild(el("h2", { class: "roads-h" }, "Within 50 miles"));
@@ -809,7 +808,8 @@
         var cam = state.roadsCameras[c];
         var card = el("button", { class: "cam", type: "button", "data-action": "road-cam", "data-id": String(cam.id) });
         var img = document.createElement("img");
-        img.alt = "";
+        img.alt = cam.name;
+        img.setAttribute("data-src", cam.link);
         img.src = cam.link + (cam.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
         card.appendChild(img);
         card.appendChild(el("strong", null, cam.name));
@@ -822,7 +822,8 @@
       var big = el("div", { class: "cam-open" });
       var bigImg = document.createElement("img");
       bigImg.alt = state.roadOpen.name;
-      bigImg.src = state.roadOpen.link;
+      bigImg.setAttribute("data-src", state.roadOpen.link);
+      bigImg.src = state.roadOpen.link + (state.roadOpen.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
       big.appendChild(bigImg);
       big.appendChild(el("p", null, state.roadOpen.name + " · " + state.roadOpen.dist.toFixed(1) + " mi"));
       body.appendChild(big);
@@ -1501,6 +1502,15 @@
     startData();
     loadAlerts();
     setInterval(loadAlerts, 300000);
+    setInterval(function () {
+      var stamp = Math.floor(Date.now() / 60000);
+      var images = document.querySelectorAll(".cam img, .cam-open img");
+      for (var i = 0; i < images.length; i++) {
+        var base = images[i].getAttribute("data-src");
+        if (!base) continue;
+        images[i].src = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + stamp;
+      }
+    }, 60000);
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);
