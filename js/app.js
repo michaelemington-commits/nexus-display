@@ -261,6 +261,9 @@
     startData();
   }
   function renderView() {
+    var oldCamera = stage.querySelector(".cam-open img");
+    if (oldCamera) oldCamera.removeAttribute("src");
+    if (state.view !== "roads") state.roadOpen = null;
     clear(stage);
     try {
       if (state.view === "weather") renderWeather();
@@ -476,10 +479,7 @@
       box.appendChild(el("strong", null, "Nearest view"));
       return;
     }
-    var img = document.createElement("img");
-    img.alt = "";
-    img.src = cam.link + (cam.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
-    box.appendChild(img);
+    box.appendChild(el("span", { class: "tile-sub" }, "Parked: open Roads for a still image"));
     box.appendChild(el("strong", null, clip(cam.name, 42)));
     box.appendChild(el("span", { class: "tile-sub" }, cam.dist.toFixed(1) + " mi"));
   }
@@ -925,11 +925,7 @@
       for (var c = 0; c < state.roadsCameras.length; c++) {
         var cam = state.roadsCameras[c];
         var card = el("button", { class: "cam", type: "button", "data-action": "road-cam", "data-id": String(cam.id) });
-        var img = document.createElement("img");
-        img.alt = cam.name;
-        img.setAttribute("data-src", cam.link);
-        img.src = cam.link + (cam.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
-        card.appendChild(img);
+
         card.appendChild(el("strong", null, cam.name));
         card.appendChild(el("span", null, cam.dist.toFixed(1) + " mi"));
         grid.appendChild(card);
@@ -940,9 +936,14 @@
       var big = el("div", { class: "cam-open" });
       var bigImg = document.createElement("img");
       bigImg.alt = state.roadOpen.name;
-      bigImg.setAttribute("data-src", state.roadOpen.link);
-      bigImg.src = state.roadOpen.link + (state.roadOpen.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
-      big.appendChild(bigImg);
+      var snapshot = state.roadOpen.link;
+      if (/^https:\/\/micamerasimages\.net\/thumbs\/[^?#]+\.jpg(?:\?|$)/i.test(snapshot)) {
+        bigImg.src = snapshot + (snapshot.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now();
+        big.appendChild(bigImg);
+        var refresh = el("button", { class: "btn", type: "button" }, "Refresh still image");
+        refresh.addEventListener("click", function () { bigImg.src = snapshot + (snapshot.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now(); });
+        big.appendChild(refresh);
+      } else big.appendChild(el("p", { class: "meta" }, "Still image unavailable. Streaming disabled."));
       big.appendChild(el("p", null, state.roadOpen.name + " · " + state.roadOpen.dist.toFixed(1) + " mi"));
       body.appendChild(big);
     }
@@ -2028,15 +2029,7 @@
     setInterval(loadQuotes, 10 * 60 * 1000);
     loadAlerts();
     setInterval(loadAlerts, 300000);
-    setInterval(function () {
-      var stamp = Math.floor(Date.now() / 60000);
-      var images = document.querySelectorAll(".cam img, .cam-open img");
-      for (var i = 0; i < images.length; i++) {
-        var base = images[i].getAttribute("data-src");
-        if (!base) continue;
-        images[i].src = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + stamp;
-      }
-    }, 60000);
+
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);
