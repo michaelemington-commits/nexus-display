@@ -133,7 +133,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.5"));
+    left.appendChild(el("span", { class: "ver" }, "9.6"));
     status.appendChild(left);
     status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
@@ -326,24 +326,46 @@
   }
   function weatherGlyph(code) {
     var svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("viewBox", "0 0 64 64");
     svg.setAttribute("class", "wx-icon");
     svg.setAttribute("aria-hidden", "true");
-    var d = "M12 6a4 4 0 1 0 .01 0z";
+    function add(tag, attrs) {
+      var node = document.createElementNS(NS, tag);
+      for (var key in attrs) if (Object.prototype.hasOwnProperty.call(attrs, key)) node.setAttribute(key, attrs[key]);
+      svg.appendChild(node);
+    }
     code = Number(code);
-    if (code >= 95) d = "M13 3v6h6L11 21v-6H5z";
-    else if (code >= 71) d = "M12 3v2M12 19v2M5 8l1.5 1.5M17.5 14.5 19 16M5 16l1.5-1.5M17.5 9.5 19 8M8 12h8";
-    else if (code >= 51) d = "M7 15a5 5 0 1 1 8.5-4.5A3.5 3.5 0 1 1 16 17H8M8 19v1M12 19v1M16 19v1";
-    else if (code >= 3) d = "M7 16h9a4 4 0 0 0 .4-8 5 5 0 0 0-9.6 1.5A3.5 3.5 0 0 0 7 16z";
-    else if (code >= 1) d = "M12 4v1M12 16a4 4 0 1 0-4-4M6 18h9a3 3 0 0 0 0-6 4.5 4.5 0 0 0-8.5 1";
-    var p = document.createElementNS(NS, "path");
-    p.setAttribute("d", d);
-    p.setAttribute("fill", "none");
-    p.setAttribute("stroke", "currentColor");
-    p.setAttribute("stroke-width", "1.7");
-    p.setAttribute("stroke-linecap", "round");
-    p.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(p);
+    var storm = code >= 95;
+    var snow = code >= 71 && code < 90;
+    var rain = code >= 51 && code < 71 || code >= 80 && code < 90;
+    var cloud = code >= 1;
+    if (!cloud || code <= 2) {
+      add("circle", { cx: "26", cy: "26", r: "10", fill: "#ffd60a" });
+      for (var i = 0; i < 8; i++) {
+        var angle = i * Math.PI / 4;
+        add("line", {
+          x1: String(26 + Math.cos(angle) * 15),
+          y1: String(26 + Math.sin(angle) * 15),
+          x2: String(26 + Math.cos(angle) * 22),
+          y2: String(26 + Math.sin(angle) * 22),
+          stroke: "#ffd60a",
+          "stroke-width": "3",
+          "stroke-linecap": "round"
+        });
+      }
+    }
+    if (cloud) add("path", { d: "M16 46h30a11 11 0 0 0 1-22 15 15 0 0 0-29 5 9 9 0 0 0-2 17z", fill: "#f4f7fb", stroke: "#9eb0c8", "stroke-width": "2" });
+    if (rain || storm) {
+      add("line", { x1: "24", y1: "52", x2: "20", y2: "60", stroke: "#5ac8fa", "stroke-width": "3", "stroke-linecap": "round" });
+      add("line", { x1: "34", y1: "52", x2: "30", y2: "60", stroke: "#5ac8fa", "stroke-width": "3", "stroke-linecap": "round" });
+      add("line", { x1: "44", y1: "52", x2: "40", y2: "60", stroke: "#5ac8fa", "stroke-width": "3", "stroke-linecap": "round" });
+    }
+    if (snow) {
+      add("circle", { cx: "24", cy: "56", r: "2.2", fill: "#fff" });
+      add("circle", { cx: "34", cy: "54", r: "2.2", fill: "#fff" });
+      add("circle", { cx: "44", cy: "57", r: "2.2", fill: "#fff" });
+    }
+    if (storm) add("path", { d: "M34 46l-6 10h6l-4 8 12-14h-6z", fill: "#ffd60a" });
     return svg;
   }
   function hiLo() {
@@ -413,21 +435,27 @@
   }
   function paintMiniRadar() {
     var box = document.getElementById("mini-radar");
-    if (!box || !state.place || !state.radar) return;
-    var frame = newestPast();
-    if (!frame) return;
-    clear(box);
+    if (!box || !state.place) return;
     var z = 6;
     var x = Math.floor(lonToX(state.place.lon, z));
     var y = Math.floor(latToY(state.place.lat, z));
+    var mapSrc = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
+    var frame = state.radar ? newestPast() : null;
+    var radarSrc = frame ? state.radar.host + frame.path + "/256/" + z + "/" + x + "/" + y + "/2/1_1.png" : "";
+    if (box.getAttribute("data-map") === mapSrc && box.getAttribute("data-radar") === radarSrc) return;
+    clear(box);
+    box.setAttribute("data-map", mapSrc);
+    box.setAttribute("data-radar", radarSrc);
     var map = document.createElement("img");
-    map.alt = "";
-    map.src = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
-    var radar = document.createElement("img");
-    radar.alt = "Radar";
-    radar.src = state.radar.host + frame.path + "/256/" + z + "/" + x + "/" + y + "/2/1_1.png";
+    map.alt = "Map";
+    map.src = mapSrc;
     box.appendChild(map);
-    box.appendChild(radar);
+    if (radarSrc) {
+      var radar = document.createElement("img");
+      radar.alt = "Radar";
+      radar.src = radarSrc;
+      box.appendChild(radar);
+    }
   }
   function paintHomeAlerts() {
     var line = document.getElementById("alert-line");
@@ -569,6 +597,7 @@
     stage.appendChild(view);
     layoutRadar();
     setTimeout(layoutRadar, 0);
+    setTimeout(layoutRadar, 320);
   }
   function renderForecast(body) {
     var c = state.wx.current;
