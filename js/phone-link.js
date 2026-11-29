@@ -209,7 +209,7 @@
       }
     }
     function sync() {
-      if (!active || document.hidden) return;
+      if (!active || document.hidden || navigator.onLine === false) return;
       flush(active);
       poll(active);
     }
@@ -298,8 +298,15 @@
         active.data = saved; notify();
       } else restore();
     });
-    window.addEventListener("online", sync);
-    document.addEventListener("visibilitychange", sync);
+    function resume() {
+      if (document.hidden || navigator.onLine === false) return;
+      sync();
+    }
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", notify);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
     setInterval(sync, 12000);
     return {
       init: restore, acceptHash: acceptHash, start: start, send: send, openItem: openItem, sync: sync, forget: forget,
@@ -309,6 +316,7 @@
         var d = active && active.data;
         return { role: d ? d.role : "", paired: !!(d && d.paired), items: d ? d.items : [], invite: !!invite,
           invalid: invite === "invalid", supported: hasCrypto(), working: working, problem: problem,
+          offline: navigator.onLine === false, pending: d ? d.outbox.length : 0,
           checked: active ? active.checked : 0, retry: !!(active && (active.readFails || active.writeFails)) };
       },
       appNames: APP_NAMES, maxText: MAX_TEXT

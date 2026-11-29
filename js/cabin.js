@@ -226,9 +226,9 @@
       if (linkMode(s) !== pageMode) { forgetPrompt = false; drawLink(body, s); }
       var problem = get("link-problem"); if (problem) problem.textContent = s.problem;
       var health = get("link-health");
-      if (health) health.textContent = s.retry ? "Relay unavailable. Retrying automatically." :
+      if (health) health.textContent = (s.pending ? s.pending + " queued operation(s). " : "") + (s.offline ? "Device offline. Saved locally until connection returns." : s.retry ? "Relay unavailable. Retrying automatically." :
         s.checked ? "Relay checked " + new Date(s.checked).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) :
-        "Checking relay…";
+        "Checking relay…");
       renderHistory(s);
     }
     function redrawLink() { var body = get("link-body"); if (body) { drawLink(body, link.state()); refresh(); } }
