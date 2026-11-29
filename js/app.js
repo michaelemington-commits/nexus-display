@@ -133,7 +133,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.4"));
+    left.appendChild(el("span", { class: "ver" }, "9.5"));
     status.appendChild(left);
     status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
