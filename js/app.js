@@ -11,6 +11,7 @@
     weather: ["M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", "M12 2.5v2M12 19.5v2M4.8 4.8l1.4 1.4M17.8 17.8l1.4 1.4M2.5 12h2M19.5 12h2M4.8 19.2l1.4-1.4M17.8 6.2l1.4-1.4"],
     briefing: ["M5 3.5h14v17H5z", "M8 8h8M8 12h8M8 16h5"],
     notes: ["M7 3h8l3 3v15H7z", "M15 3v4h3M9 12h6M9 16h4"],
+    roads: ["M4 6h16", "M4 12h16", "M4 18h16", "M8 4v16", "M16 4v16"],
     apps: ["M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
     link: ["M7 3.5h9a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z", "M10 17.5h3"],
     audio: ["M4 14v-2a8 8 0 0 1 16 0v2", "M4 13h3v7H5a1 1 0 0 1-1-1zM20 13h-3v7h2a1 1 0 0 0 1-1z"],
@@ -51,7 +52,12 @@
     alerts: [],
     alertOpen: false,
     voiceResult: "",
-    micResult: ""
+    micResult: "",
+    roadsNote: "",
+    roadsCameras: [],
+    roadsEvents: [],
+    roadOpen: null,
+    roadsTried: false
   };
   var shell, stage, dock, panel, link, cabin, toastTimer;
   var weatherStarted = false;
@@ -127,7 +133,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.1"));
+    left.appendChild(el("span", { class: "ver" }, "9.2"));
     status.appendChild(left);
     var parked = el("span", { class: "parked" }, "Parked use");
     status.appendChild(parked);
@@ -147,6 +153,7 @@
     dock = el("nav", { class: "dock", id: "dock", "aria-label": "Apps" });
     dock.appendChild(dockButton("home", "Home"));
     dock.appendChild(dockButton("weather", "Weather"));
+    dock.appendChild(dockButton("roads", "Roads"));
     dock.appendChild(dockButton("briefing", "Briefing"));
     dock.appendChild(dockButton("notes", "Notes"));
     dock.appendChild(dockButton("apps", "Apps"));
@@ -219,6 +226,14 @@
     if (action === "alert") { state.alertOpen = !state.alertOpen; renderView(); return; }
     if (action === "voice-speak") { testSpeak(); return; }
     if (action === "voice-mic") { testMic(); return; }
+    if (action === "road-cam") {
+      var id = node.getAttribute("data-id");
+      var found = null;
+      for (var i = 0; i < state.roadsCameras.length; i++) if (String(state.roadsCameras[i].id) === id) found = state.roadsCameras[i];
+      state.roadOpen = found && state.roadOpen && state.roadOpen.id === found.id ? null : found;
+      if (state.view === "roads") renderView();
+      return;
+    }
   }
   function navigate(view) {
     hideNotice();
@@ -233,7 +248,7 @@
   }
   function viewFromHash() {
     var view = location.hash.slice(1);
-    return view === "weather" || view === "briefing" || view === "notes" ||
+    return view === "weather" || view === "briefing" || view === "notes" || view === "roads" ||
       Object.prototype.hasOwnProperty.call(EXTRA, view) ? view : "home";
   }
   function onHash() {
@@ -250,6 +265,7 @@
     clear(stage);
     try {
       if (state.view === "weather") renderWeather();
+      else if (state.view === "roads") renderRoads();
       else if (state.view === "briefing") renderBriefing();
       else if (state.view === "notes") renderNotes();
       else if (Object.prototype.hasOwnProperty.call(EXTRA, state.view)) renderCabin();
@@ -591,6 +607,8 @@
     try { storeSet("nexus8.override", JSON.stringify(state.place)); } catch (e) {}
     loadForecast();
     loadAlerts();
+    state.roadsTried = false;
+    if (state.view === "roads") loadRoads();
   }
   function loadForecast() {
     var token = state.locToken;
@@ -707,6 +725,110 @@
       row.appendChild(el("span", null, Math.round(Number(daily.temperature_2m_max[d])) + "° / " + Math.round(Number(daily.temperature_2m_min[d])) + "°"));
       parent.appendChild(row);
     }
+  }
+  function milesBetween(aLat, aLon, bLat, bLon) {
+    var p = Math.PI / 180;
+    var dLat = (bLat - aLat) * p;
+    var dLon = (bLon - aLon) * p;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(aLat * p) * Math.cos(bLat * p) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 3958.8 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function miDriveUrl() {
+    var p = state.place || { lat: 44.7342, lon: -85.1759 };
+    return "https://mdotjboss.state.mi.us/MiDrive/map?cameras=true&incidents=true&construction=true&lat=" +
+      encodeURIComponent(p.lat) + "&lon=" + encodeURIComponent(p.lon) + "&zoom=10";
+  }
+  function loadRoads() {
+    var p = state.place || { lat: 44.7342, lon: -85.1759, name: "Kalkaska" };
+    var jobs = [
+      ["cameras", "https://mdotjboss.state.mi.us/MiDrive/camera/AllForMap"],
+      ["incidents", "https://mdotjboss.state.mi.us/MiDrive/incidents/AllForMap"],
+      ["construction", "https://mdotjboss.state.mi.us/MiDrive/construction/AllForMap"]
+    ];
+    state.roadsTried = true;
+    Promise.all(jobs.map(function (job) {
+      return fetch(job[1], { headers: { Accept: "application/json" } }).then(function (r) {
+        if (!r.ok) throw new Error(job[0] + " " + r.status);
+        return r.json().then(function (data) { return [job[0], data]; });
+      });
+    })).then(function (parts) {
+      var cams = [];
+      var events = [];
+      for (var i = 0; i < parts.length; i++) {
+        var kind = parts[i][0];
+        var rows = parts[i][1];
+        if (!rows || !rows.length) continue;
+        for (var j = 0; j < rows.length; j++) {
+          var row = rows[j];
+          if (typeof row.latitude !== "number" || typeof row.longitude !== "number") continue;
+          var dist = milesBetween(p.lat, p.lon, row.latitude, row.longitude);
+          if (kind === "cameras" && row.link) cams.push({ name: row.title || "Camera", dist: dist, link: row.link, id: row.id });
+          if (kind !== "cameras" && dist <= 50) events.push({ name: row.title || kind, dist: dist, kind: kind });
+        }
+      }
+      cams.sort(function (a, b) { return a.dist - b.dist; });
+      events.sort(function (a, b) { return a.dist - b.dist; });
+      state.roadsCameras = cams.slice(0, 6);
+      state.roadsEvents = events.slice(0, 12);
+      state.roadsNote = state.roadsCameras.length ? "" : "Mi Drive answered, but no camera image links were included.";
+      if (state.view === "roads") renderView();
+    }).catch(function () {
+      state.roadsCameras = [];
+      state.roadsEvents = [];
+      state.roadsNote = "MDOT publishes camera, incident, and construction lists, but this browser cannot read them. Those responses do not allow this website (no cross-origin access). Camera snapshots are not shown.";
+      if (state.view === "roads") renderView();
+    });
+  }
+  function renderRoads() {
+    if (!state.roadsTried) {
+      state.roadsNote = "Checking MDOT Mi Drive…";
+      loadRoads();
+    }
+    var p = state.place || { name: "Kalkaska", admin: "Michigan", lat: 44.7342, lon: -85.1759 };
+    var view = el("section", { class: "view" });
+    view.appendChild(viewHead("Roads"));
+    var body = el("div", { class: "view-body" });
+    body.appendChild(el("p", { class: "lede" }, placeLabel(p) + " · MDOT Mi Drive"));
+    var open = el("a", { class: "btn roads-open", href: miDriveUrl(), target: "_blank", rel: "noopener noreferrer" }, "Open Mi Drive map here");
+    body.appendChild(open);
+    if (state.roadsNote) body.appendChild(el("p", { class: "roads-note", id: "roads-note" }, state.roadsNote));
+    if (state.roadsEvents.length) {
+      body.appendChild(el("h2", { class: "roads-h" }, "Within 50 miles"));
+      for (var i = 0; i < state.roadsEvents.length; i++) {
+        var ev = state.roadsEvents[i];
+        var row = el("div", { class: "day" });
+        row.appendChild(el("span", null, ev.name));
+        row.appendChild(el("span", null, ev.dist.toFixed(1) + " mi"));
+        body.appendChild(row);
+      }
+    }
+    if (state.roadsCameras.length) {
+      body.appendChild(el("h2", { class: "roads-h" }, "Nearest cameras"));
+      var grid = el("div", { class: "cam-grid" });
+      for (var c = 0; c < state.roadsCameras.length; c++) {
+        var cam = state.roadsCameras[c];
+        var card = el("button", { class: "cam", type: "button", "data-action": "road-cam", "data-id": String(cam.id) });
+        var img = document.createElement("img");
+        img.alt = "";
+        img.src = cam.link + (cam.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
+        card.appendChild(img);
+        card.appendChild(el("strong", null, cam.name));
+        card.appendChild(el("span", null, cam.dist.toFixed(1) + " mi"));
+        grid.appendChild(card);
+      }
+      body.appendChild(grid);
+    }
+    if (state.roadOpen) {
+      var big = el("div", { class: "cam-open" });
+      var bigImg = document.createElement("img");
+      bigImg.alt = state.roadOpen.name;
+      bigImg.src = state.roadOpen.link;
+      big.appendChild(bigImg);
+      big.appendChild(el("p", null, state.roadOpen.name + " · " + state.roadOpen.dist.toFixed(1) + " mi"));
+      body.appendChild(big);
+    }
+    view.appendChild(body);
+    stage.appendChild(view);
   }
   function renderBriefing() {
     var view = el("section", { class: "view" });
@@ -1036,6 +1158,8 @@
       state.place = { name: "Current location", admin: "", country: "", lat: lat, lon: lon };
       loadForecast();
       loadAlerts();
+      state.roadsTried = false;
+      if (state.view === "roads") loadRoads();
       reverseName(lat, lon, token);
     }, function () {
       useKalkaska(token);
@@ -1047,6 +1171,8 @@
     state.place = { name: KALKASKA.name, admin: KALKASKA.admin, country: KALKASKA.country, lat: KALKASKA.lat, lon: KALKASKA.lon };
     loadForecast();
     loadAlerts();
+    state.roadsTried = false;
+    if (state.view === "roads") loadRoads();
   }
   function reverseName(lat, lon, token) {
     fetch("https://nominatim.openstreetmap.org/reverse?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon) + "&format=json")
