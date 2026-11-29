@@ -11,6 +11,9 @@
     weather: ["M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", "M12 2.5v2M12 19.5v2M4.8 4.8l1.4 1.4M17.8 17.8l1.4 1.4M2.5 12h2M19.5 12h2M4.8 19.2l1.4-1.4M17.8 6.2l1.4-1.4"],
     briefing: ["M5 3.5h14v17H5z", "M8 8h8M8 12h8M8 16h5"],
     notes: ["M7 3h8l3 3v15H7z", "M15 3v4h3M9 12h6M9 16h4"],
+    apps: ["M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
+    link: ["M7 3.5h9a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z", "M10 17.5h3"],
+    audio: ["M4 14v-2a8 8 0 0 1 16 0v2", "M4 13h3v7H5a1 1 0 0 1-1-1zM20 13h-3v7h2a1 1 0 0 0 1-1z"],
     bell: ["M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z", "M10 19a2 2 0 0 0 4 0"]
   };
   var state = {
@@ -41,10 +44,13 @@
     newsId: "bbc",
     newsError: "",
     newsBusy: false,
+    newsRequest: 0,
     noteId: null,
     noteError: ""
   };
-  var shell, stage, dock, panel;
+  var shell, stage, dock, panel, link, cabin, toastTimer;
+  var weatherStarted = false;
+  var EXTRA = { "phone-link": "Phone Link", apps: "Apps", audio: "Audio" };
 
   function storeGet(key) {
     try { return localStorage.getItem(key) || ""; } catch (e) { return ""; }
@@ -116,9 +122,9 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "8.5"));
+    left.appendChild(el("span", { class: "ver" }, "9.0"));
     status.appendChild(left);
-    var parked = el("span", { class: "parked", title: "This page cannot see whether the car is moving." }, "Parked");
+    var parked = el("span", { class: "parked" }, "Parked use");
     status.appendChild(parked);
     var feed = el("div", { class: "feed", "aria-live": "polite" });
     feed.appendChild(el("span", { class: "dot", id: "feed-dot" }));
@@ -138,9 +144,12 @@
     dock.appendChild(dockButton("weather", "Weather"));
     dock.appendChild(dockButton("briefing", "Briefing"));
     dock.appendChild(dockButton("notes", "Notes"));
+    dock.appendChild(dockButton("apps", "Apps"));
     shell.appendChild(dock);
     panel = el("section", { class: "panel", id: "panel", hidden: "hidden", role: "region", "aria-label": "Notifications" });
     shell.appendChild(panel);
+    var toast = el("aside", { id: "cabin-notice", hidden: "hidden", "aria-label": "Handoff notification" });
+    shell.appendChild(toast);
     shell.addEventListener("click", onClick);
     shell.addEventListener("submit", function (e) {
       if (e.target && e.target.id === "wx-form") {
@@ -203,6 +212,7 @@
     if (action === "note-delete") deleteNote();
   }
   function navigate(view) {
+    hideNotice();
     state.panel = false;
     state.view = view;
     if (view !== "notes") state.noteId = null;
@@ -210,15 +220,22 @@
     if (location.hash !== next) location.hash = next;
     renderView();
     renderPanel();
+    startData();
+  }
+  function viewFromHash() {
+    var view = location.hash.slice(1);
+    return view === "weather" || view === "briefing" || view === "notes" ||
+      Object.prototype.hasOwnProperty.call(EXTRA, view) ? view : "home";
   }
   function onHash() {
-    var h = (location.hash || "#home").replace("#", "");
-    if (h !== "weather" && h !== "briefing" && h !== "notes") h = "home";
+    link.acceptHash();
+    var h = viewFromHash();
     if (h === state.view) return;
     state.view = h;
     state.panel = false;
     renderView();
     renderPanel();
+    startData();
   }
   function renderView() {
     clear(stage);
@@ -226,6 +243,7 @@
       if (state.view === "weather") renderWeather();
       else if (state.view === "briefing") renderBriefing();
       else if (state.view === "notes") renderNotes();
+      else if (Object.prototype.hasOwnProperty.call(EXTRA, state.view)) renderCabin();
       else renderHome();
     } catch (err) {
       stage.appendChild(el("p", { class: "error" }, "This view failed to draw."));
@@ -235,11 +253,52 @@
   function updateDock() {
     var buttons = dock.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) {
-      var on = buttons[i].getAttribute("data-go") === state.view;
+      var tab = state.view === "audio" || state.view === "phone-link" ? "apps" : state.view;
+      var on = buttons[i].getAttribute("data-go") === tab;
       buttons[i].className = on ? "is-on" : "";
       if (on) buttons[i].setAttribute("aria-current", "page");
       else buttons[i].removeAttribute("aria-current");
     }
+  }
+  function renderCabin() {
+    var section = el("section", { class: "view cabin-view" });
+    section.appendChild(viewHead(EXTRA[state.view]));
+    var body = el("div", { class: "view-body cabin-body" });
+    section.appendChild(body);
+    stage.appendChild(section);
+    if (state.view === "phone-link") cabin.phone(body);
+    else if (state.view === "audio") cabin.audio(body);
+    else cabin.apps(body);
+  }
+  function hideNotice() {
+    clearTimeout(toastTimer);
+    var t = document.getElementById("cabin-notice");
+    if (t) t.hidden = true;
+  }
+  function notice(message, showLink) {
+    var t = document.getElementById("cabin-notice");
+    if (!t) return;
+    hideNotice(); clear(t); t.hidden = false;
+    t.appendChild(el("span", { role: "status" }, message));
+    if (showLink) t.appendChild(el("button", { class: "text-btn", type: "button", "data-go": "phone-link" }, "View"));
+    var close = el("button", { class: "notice-close", type: "button", "aria-label": "Dismiss notification" }, "×");
+    close.addEventListener("click", hideNotice); t.appendChild(close);
+    toastTimer = setTimeout(hideNotice, 14000);
+  }
+  function linkChanged() {
+    if (cabin) cabin.refresh();
+    var label = document.getElementById("link-caption");
+    if (!link || !label) return;
+    var s = link.state();
+    var unread = s.items.filter(function (i) { return i.dir === "in" && i.status !== "opened"; }).length;
+    label.textContent = unread ? unread + (unread === 1 ? " unread handoff" : " unread handoffs") :
+      s.paired ? "Open handoffs" : s.role ? "Finish pairing" : "Pair your iPhone";
+  }
+  function saveHandoff(item) {
+    var list = readNotes(), id = "link-" + item.id;
+    if (list.some(function (n) { return n.id === id; })) return;
+    list.push({ id: id, title: clip(item.value.split(/\r?\n/)[0], 64), body: item.value, updated: Date.now() });
+    writeNotes(list);
   }
   function renderHome() {
     var home = el("div", { class: "home" });
@@ -263,25 +322,19 @@
     home.appendChild(hero);
     var msg = el("button", { class: "card msg", id: "message-card", type: "button", "data-action": "panel" });
     msg.appendChild(el("span", { class: "kicker" }, "Message"));
-    msg.appendChild(el("span", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 110) : "Waiting for message.json"));
-    home.appendChild(msg);
-    var headlines = el("div", { class: "headlines", id: "headlines" });
-    if (state.news && state.news.items && state.news.items.length) {
-      var n = Math.min(3, state.news.items.length);
-      for (var i = 0; i < n; i++) {
-        var item = state.news.items[i];
-        var href = safeUrl(item.link);
-        var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
-        row.appendChild(el("span", null, clip(item.title, 140)));
-        headlines.appendChild(row);
-      }
-    } else if (state.newsError) {
-      headlines.appendChild(el("button", { class: "headline", type: "button", "data-go": "briefing" }, "Headlines unavailable. Open Briefing."));
-    } else {
-      headlines.appendChild(el("div", { class: "headline" }, "Loading headlines…"));
-    }
-    home.appendChild(headlines);
+    msg.appendChild(el("span", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 110) : "Checking announcements…"));
+    var actions = el("div", { class: "home-actions" });
+    var phone = el("button", { type: "button", class: "link-launch", "data-go": "phone-link" });
+    phone.appendChild(icon("link"));
+    var label = el("span");
+    label.appendChild(el("strong", null, "Phone Link"));
+    label.appendChild(el("small", { id: "link-caption" }, "Pair your iPhone"));
+    phone.appendChild(label);
+    actions.appendChild(phone); actions.appendChild(msg); home.appendChild(actions);
+    home.appendChild(el("section", { class: "headlines", id: "headlines", "aria-label": "Headlines" }));
     stage.appendChild(home);
+    paintHomeNews();
+    linkChanged();
     tick();
   }
   function paintHomeWeather() {
@@ -303,19 +356,29 @@
     var box = document.getElementById("headlines");
     if (!box) { if (state.view === "home") renderView(); return; }
     clear(box);
+    var head = el("div", { class: "news-heading" });
+    head.appendChild(el("h2", null, "Headlines"));
+    if (state.news && state.news.at) {
+      var when = new Date(state.news.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      head.appendChild(el("span", { class: "subtle" }, (state.newsBusy || state.newsError ? "Saved " : "Updated ") + when));
+    }
+    box.appendChild(head);
     if (state.news && state.news.items && state.news.items.length) {
-      var n = Math.min(3, state.news.items.length);
-      for (var i = 0; i < n; i++) {
-        var item = state.news.items[i];
+      state.news.items.slice(0, 3).forEach(function (item) {
         var href = safeUrl(item.link);
         var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
+        row.appendChild(el("small", null, state.news.title || "Publisher"));
         row.appendChild(el("span", null, clip(item.title, 140)));
         box.appendChild(row);
-      }
-    } else if (state.newsError) {
-      box.appendChild(el("button", { class: "headline", type: "button", "data-go": "briefing" }, "Headlines unavailable. Open Briefing."));
+      });
     } else {
-      box.appendChild(el("div", { class: "headline" }, "Loading headlines…"));
+      var placeholder = el("div", { class: "feed-placeholder" });
+      placeholder.appendChild(el("p", null, state.newsError ? "Headlines are unavailable." : "Loading headlines…"));
+      if (state.newsError) placeholder.appendChild(el("button", { class: "text-btn", type: "button", "data-go": "briefing" }, "Open Briefing"));
+      else {
+        for (var i = 0; i < 3; i++) placeholder.appendChild(el("div", { class: "loading-line", "aria-hidden": "true" }));
+      }
+      box.appendChild(placeholder);
     }
   }
   function viewHead(title) {
@@ -540,7 +603,7 @@
     var view = el("section", { class: "view" });
     view.appendChild(viewHead("Briefing"));
     var body = el("div", { class: "view-body" });
-    body.appendChild(el("p", { class: "lede" }, "Public headlines from publisher RSS. Not a classified feed."));
+    body.appendChild(el("p", { class: "lede" }, "Choose a publisher to read its latest headlines."));
     var chips = el("div", { class: "chips" });
     for (var i = 0; i < FEEDS.length; i++) {
       var f = FEEDS[i];
@@ -577,7 +640,12 @@
   function loadNews(id) {
     var feed = FEEDS[0];
     for (var i = 0; i < FEEDS.length; i++) if (FEEDS[i].id === id) feed = FEEDS[i];
+    var request = ++state.newsRequest;
     state.newsId = feed.id;
+    try {
+      var saved = JSON.parse(storeGet("nexus9.news." + feed.id) || "null");
+      state.news = saved && saved.at && Array.isArray(saved.items) ? saved : null;
+    } catch (err) { state.news = null; }
     state.newsBusy = true;
     state.newsError = "";
     if (state.view === "briefing") renderView();
@@ -585,15 +653,20 @@
     fetch("https://api.rss2json.com/v1/api.json?count=12&rss_url=" + encodeURIComponent(feed.url))
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
-        if (!data || data.status !== "ok" || !data.items) throw new Error("bad");
-        state.news = { title: (data.feed && data.feed.title) || feed.name, items: data.items.slice(0, 12) };
+        if (request !== state.newsRequest) return;
+        if (!data || data.status !== "ok" || !Array.isArray(data.items) || !data.items.length) throw new Error("bad");
+        state.news = { title: feed.name, at: Date.now(), items: data.items.slice(0, 12).map(function (i) {
+          return { title: clip(i.title, 240), link: safeUrl(i.link), pubDate: clip(i.pubDate, 80) };
+        }) };
+        storeSet("nexus9.news." + feed.id, JSON.stringify(state.news));
         state.newsBusy = false;
         if (state.view === "briefing") renderView();
         else if (state.view === "home") paintHomeNews();
       })
       .catch(function () {
+        if (request !== state.newsRequest) return;
         state.newsBusy = false;
-        state.newsError = "Could not read this feed from the browser.";
+        state.newsError = state.news ? "Refresh unavailable. Showing the saved headlines." : "Could not read this feed from the browser.";
         if (state.view === "briefing") renderView();
         else if (state.view === "home") paintHomeNews();
       });
@@ -696,7 +769,7 @@
     head.appendChild(el("h2", null, "Notifications"));
     head.appendChild(el("button", { class: "btn", type: "button", "data-action": "panel-close" }, "Close"));
     panel.appendChild(head);
-    if (!state.feed) panel.appendChild(el("p", { class: "empty" }, "Waiting for message.json."));
+    if (!state.feed) panel.appendChild(el("p", { class: "empty" }, "Checking announcements…"));
     else {
       var card = el("div", { class: "card" });
       card.appendChild(el("strong", null, clip(state.feed.message, 280)));
@@ -715,7 +788,7 @@
     var when = state.feedAt ? "Checked " + new Date(state.feedAt).toLocaleTimeString() : "Not checked yet";
     panel.appendChild(el("p", { class: "attrib" }, when + " · " + feedWord()));
     panel.appendChild(el("button", { class: "btn", type: "button", "data-action": "poll" }, "Check now"));
-    panel.appendChild(el("p", { class: "attrib" }, "Commit message.json to send a line to this screen."));
+    panel.appendChild(el("button", { class: "btn", type: "button", "data-go": "phone-link" }, "Open Phone Link"));
     panel.appendChild(el("a", { href: "v7/" }, "Open the NEXUS 7 page"));
   }
   function feedWord() {
@@ -1097,10 +1170,24 @@
       }
     }
   }
+  function startData() {
+    if (state.view === "home" && !state.news && !state.newsBusy && !state.newsError) loadNews(state.newsId);
+    if (weatherStarted || (state.view !== "home" && state.view !== "weather")) return;
+    weatherStarted = true;
+    if (state.place) loadForecast(); else locate();
+    loadRadar();
+    setInterval(function () { if (state.locMode === "auto") locate(); }, 15 * 60 * 1000);
+    setInterval(loadRadar, 120000);
+  }
   function boot() {
+    link = window.createNexusLink(linkChanged, function (item) {
+      var label = item.kind === "place" ? "Destination" : item.kind === "app" ? "App shortcut" : "Note";
+      notice(label + " from " + (link.state().role === "display" ? "phone" : "display") + " · " +
+        clip(item.kind === "app" ? link.appNames[item.value] : item.value, 65), state.view !== "phone-link");
+    });
+    cabin = window.createNexusCabin({ el: el, icon: icon, go: navigate, saveHandoff: saveHandoff, notice: notice }, link);
     build();
-    var h = (location.hash || "#home").replace("#", "");
-    if (h === "weather" || h === "briefing" || h === "notes") state.view = h;
+    state.view = viewFromHash();
     var override = storeGet("nexus8.override");
     if (override) {
       try {
@@ -1119,12 +1206,8 @@
       var age = document.getElementById("radar-age");
       if (age) age.textContent = radarAgeText();
     }, 30000);
-    if (!state.news && !state.newsBusy) loadNews(state.newsId);
-    if (state.place) loadForecast();
-    else locate();
-    setInterval(function () { if (state.locMode === "auto") locate(); }, 15 * 60 * 1000);
-    loadRadar();
-    setInterval(loadRadar, 120000);
+    link.init();
+    startData();
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);

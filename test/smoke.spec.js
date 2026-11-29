@@ -22,9 +22,9 @@ async function fits(page, height) {
 
 test("home fits the partial and full Tesla window", async ({ page }) => {
   await fits(page, 1152);
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-home-partial.png" });
+  await page.screenshot({ path: test.info().outputPath("nexus-home-partial.png") });
   await fits(page, 1920);
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-home-full.png" });
+  await page.screenshot({ path: test.info().outputPath("nexus-home-full.png") });
   await fits(page, 900);
   await fits(page, 700);
 });
@@ -34,8 +34,8 @@ test("apps, notes, and the message panel", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#feed-label")).toHaveText("Live", { timeout: 8000 });
   await page.locator("#message-card").click();
-  await expect(page.locator("#panel")).toContainText("NEXUS 8 is on the display");
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-notifications.png" });
+  await expect(page.locator("#panel")).toContainText("NEXUS 9 is on the display");
+  await page.screenshot({ path: test.info().outputPath("nexus-notifications.png") });
   await page.getByRole("button", { name: "Close" }).click();
 
   await page.locator("#dock").getByRole("button", { name: "Weather" }).click();
@@ -45,11 +45,11 @@ test("apps, notes, and the message panel", async ({ page }) => {
   await page.waitForSelector(".pick, .temp-xl, .error", { timeout: 20000 });
   if (await page.locator(".pick").count()) await page.locator(".pick").first().click();
   await expect(page.locator(".temp-xl")).toBeVisible({ timeout: 20000 });
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-weather.png" });
+  await page.screenshot({ path: test.info().outputPath("nexus-weather.png") });
 
   await page.locator("#dock").getByRole("button", { name: "Briefing" }).click();
   await expect(page.locator(".story, .error").first()).toBeVisible({ timeout: 20000 });
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-briefing.png" });
+  await page.screenshot({ path: test.info().outputPath("nexus-briefing.png") });
 
   await page.locator("#dock").getByRole("button", { name: "Notes" }).click();
   await page.getByRole("button", { name: "New note" }).click();
@@ -57,7 +57,7 @@ test("apps, notes, and the message panel", async ({ page }) => {
   await page.locator("#note-body").fill("Level 2");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: /Hotel/ })).toBeVisible();
-  await page.screenshot({ path: "/opt/cursor/artifacts/nexus-notes.png" });
+  await page.screenshot({ path: test.info().outputPath("nexus-notes.png") });
   await page.reload();
   await expect(page.getByRole("button", { name: /Hotel/ })).toBeVisible();
 });
