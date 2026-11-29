@@ -201,6 +201,89 @@ html, body {
 #shell .headline small {
   color: #7ec3ff;
 }
+.parked-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.45);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 750;
+}
+#shell.sky { background-size: 160% 160%; animation: sky-drift 42s ease-in-out infinite alternate; }
+#shell.sky.night {
+  background:
+    radial-gradient(80% 55% at 8% 0%, #2a1b6b 0%, rgba(42,27,107,0) 70%),
+    radial-gradient(60% 45% at 100% 8%, #123a86 0%, rgba(18,58,134,0) 64%),
+    #07060f;
+}
+#shell.sky.morning, #shell.sky.day {
+  background:
+    radial-gradient(80% 55% at 0% 0%, #1d4ed8 0%, rgba(29,78,216,0) 68%),
+    radial-gradient(55% 40% at 100% 0%, #7c3aed 0%, rgba(124,58,237,0) 60%),
+    #07101c;
+}
+#shell.sky.dusk {
+  background:
+    radial-gradient(70% 50% at 10% 0%, #7c2d6e 0%, rgba(124,45,110,0) 66%),
+    radial-gradient(60% 40% at 100% 0%, #1e3a8a 0%, rgba(30,58,138,0) 62%),
+    #100814;
+}
+#shell.sky.rain {
+  background:
+    radial-gradient(80% 50% at 20% 0%, #1e3a5f 0%, rgba(30,58,95,0) 70%),
+    radial-gradient(50% 40% at 90% 10%, #334155 0%, rgba(51,65,85,0) 62%),
+    #070b12;
+}
+#shell.sky.snow {
+  background:
+    radial-gradient(70% 50% at 15% 0%, #93c5fd 0%, rgba(147,197,253,0) 64%),
+    radial-gradient(50% 40% at 100% 0%, #312e81 0%, rgba(49,46,129,0) 60%),
+    #0b1020;
+}
+@keyframes sky-drift { to { background-position: 70% 20%; } }
+#shell .home { overflow: hidden; padding: 8px 12px 10px; gap: 0; }
+#shell .bento {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  grid-template-rows: 1.25fr .78fr 1fr;
+  gap: 10px;
+}
+#shell .tile {
+  min-height: 0;
+  overflow: hidden;
+  text-align: left;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+}
+#shell .tile-clock { grid-column: 1; grid-row: 1; justify-content: center; }
+#shell .tile-wx { grid-column: 2 / 4; grid-row: 1; flex-direction: row; align-items: stretch; justify-content: space-between; gap: 10px; }
+#shell .tile-alert { grid-column: 1; grid-row: 2; }
+#shell .tile-msg { grid-column: 2; grid-row: 2; }
+#shell .tile-cam { grid-column: 3; grid-row: 2; }
+#shell .tile-news { grid-column: 1 / 3; grid-row: 3; justify-content: flex-start; padding: 8px 12px; }
+#shell .tile-notes { grid-column: 3; grid-row: 3; }
+#shell .wx-copy { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+#shell .wx-icon { width: 34px; height: 34px; color: #7ecbff; }
+#shell .tile-wx .temp-hero { font-size: clamp(42px, 7vh, 64px); font-weight: 720; letter-spacing: -.04em; line-height: 1; }
+#shell .mini-radar { position: relative; width: 42%; min-width: 120px; border-radius: 16px; overflow: hidden; background: #102033; }
+#shell .mini-radar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#shell .mini-radar img + img { opacity: .78; }
+#shell .tile-cam img { width: 100%; height: 48px; object-fit: cover; border-radius: 12px; }
+#shell .tile-sub, #shell .kicker { color: #e7e9ee; }
+#shell .tile strong { font-size: 18px; line-height: 1.25; }
+#shell .headlines .headline { background: transparent; box-shadow: none; border: 0; border-radius: 0; padding: 4px 0; min-height: 0; }
+#shell .view, #shell .home { animation: screen-in 220ms ease; }
+@keyframes screen-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #shell.sky, #shell .view, #shell .home { animation: none; }
+}
 .wx-form .field { flex: 1; }
 .chips, .hours { overflow-x: auto; padding-bottom: 8px; }
 .chip, .hour, .pick, .note { flex: 0 0 auto; }

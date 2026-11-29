@@ -133,10 +133,9 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.3"));
+    left.appendChild(el("span", { class: "ver" }, "9.4"));
     status.appendChild(left);
-    var parked = el("span", { class: "parked" }, "Parked use");
-    status.appendChild(parked);
+    status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
     feed.appendChild(el("span", { class: "dot", id: "feed-dot" }));
     feed.appendChild(el("span", { id: "feed-label" }, "Connecting"));
@@ -325,58 +324,144 @@
     list.push({ id: id, title: clip(item.value.split(/\r?\n/)[0], 64), body: item.value, updated: Date.now() });
     writeNotes(list);
   }
+  function weatherGlyph(code) {
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "wx-icon");
+    svg.setAttribute("aria-hidden", "true");
+    var d = "M12 6a4 4 0 1 0 .01 0z";
+    code = Number(code);
+    if (code >= 95) d = "M13 3v6h6L11 21v-6H5z";
+    else if (code >= 71) d = "M12 3v2M12 19v2M5 8l1.5 1.5M17.5 14.5 19 16M5 16l1.5-1.5M17.5 9.5 19 8M8 12h8";
+    else if (code >= 51) d = "M7 15a5 5 0 1 1 8.5-4.5A3.5 3.5 0 1 1 16 17H8M8 19v1M12 19v1M16 19v1";
+    else if (code >= 3) d = "M7 16h9a4 4 0 0 0 .4-8 5 5 0 0 0-9.6 1.5A3.5 3.5 0 0 0 7 16z";
+    else if (code >= 1) d = "M12 4v1M12 16a4 4 0 1 0-4-4M6 18h9a3 3 0 0 0 0-6 4.5 4.5 0 0 0-8.5 1";
+    var p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "1.7");
+    p.setAttribute("stroke-linecap", "round");
+    p.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(p);
+    return svg;
+  }
+  function hiLo() {
+    var daily = state.wx && state.wx.daily;
+    if (!daily || !daily.temperature_2m_max) return "";
+    return Math.round(Number(daily.temperature_2m_max[0])) + "° / " + Math.round(Number(daily.temperature_2m_min[0])) + "°";
+  }
   function renderHome() {
     var home = el("div", { class: "home" });
-    var hero = el("div", { class: "hero" });
-    var timeCard = el("div", { class: "card hero-time" });
+    var grid = el("div", { class: "bento" });
+    var timeCard = el("div", { class: "card tile tile-clock" });
     timeCard.appendChild(el("div", { class: "clock-xl", id: "clock" }, ""));
     timeCard.appendChild(el("div", { class: "date-line" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })));
-    hero.appendChild(timeCard);
-    var wx = el("button", { class: "card hero-wx", id: "wx-home", type: "button", "data-go": "weather" });
-    if (state.wx && state.wx.current) {
-      wx.appendChild(el("div", { class: "temp-hero" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
-      wx.appendChild(el("div", { class: "wx-sub" }, placeLabel(state.place) + " · " + sky(state.wx.current.weather_code)));
-    } else if (state.wxBusy) {
-      wx.appendChild(el("div", { class: "temp-hero" }, "…"));
-      wx.appendChild(el("div", { class: "wx-sub" }, "Loading weather"));
-    } else {
-      wx.appendChild(el("div", { class: "temp-hero" }, "—"));
-      wx.appendChild(el("div", { class: "wx-sub" }, "Locating…"));
-    }
-    hero.appendChild(wx);
-    home.appendChild(hero);
-    appendAlert(home);
-    var msg = el("button", { class: "card msg", id: "message-card", type: "button", "data-action": "panel" });
+    grid.appendChild(timeCard);
+    grid.appendChild(el("button", { class: "card tile tile-wx", id: "wx-home", type: "button", "data-go": "weather" }));
+    var alertTile = el("button", { class: "card tile tile-alert", id: "alert-tile", type: "button", "data-go": "weather" });
+    alertTile.appendChild(el("span", { class: "kicker" }, "Alerts"));
+    alertTile.appendChild(el("strong", { id: "alert-line" }, "No active alerts"));
+    grid.appendChild(alertTile);
+    var msg = el("button", { class: "card tile tile-msg", id: "message-card", type: "button", "data-action": "panel" });
     msg.appendChild(el("span", { class: "kicker" }, "Message"));
-    msg.appendChild(el("span", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 110) : "Checking announcements…"));
-    var actions = el("div", { class: "home-actions" });
-    var phone = el("button", { type: "button", class: "link-launch", "data-go": "phone-link" });
-    phone.appendChild(icon("link"));
-    var label = el("span");
-    label.appendChild(el("strong", null, "Phone Link"));
-    label.appendChild(el("small", { id: "link-caption" }, "Pair your iPhone"));
-    phone.appendChild(label);
-    actions.appendChild(phone); actions.appendChild(msg); home.appendChild(actions);
-    home.appendChild(el("section", { class: "headlines", id: "headlines", "aria-label": "Headlines" }));
+    msg.appendChild(el("strong", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 80) : "Checking…"));
+    grid.appendChild(msg);
+    var cam = el("button", { class: "card tile tile-cam", id: "home-cam", type: "button", "data-go": "roads" });
+    cam.appendChild(el("span", { class: "kicker" }, "Road camera"));
+    cam.appendChild(el("strong", null, "Nearest view"));
+    grid.appendChild(cam);
+    grid.appendChild(el("section", { class: "card tile tile-news headlines", id: "headlines", "aria-label": "Headlines" }));
+    var notes = readNotes().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
+    var note = el("button", { class: "card tile tile-notes", type: "button", "data-go": "notes" });
+    note.appendChild(el("span", { class: "kicker" }, "Notes"));
+    note.appendChild(el("strong", null, notes.length ? notes[0].title : "Quick note"));
+    note.appendChild(el("span", { class: "tile-sub" }, notes.length ? clip(notes[0].body, 80) : "Saved on this screen"));
+    grid.appendChild(note);
+    home.appendChild(grid);
     stage.appendChild(home);
+    paintHomeWeather();
+    paintHomeAlerts();
     paintHomeNews();
-    linkChanged();
+    paintHomeCam();
+    if (!state.roadsTried) loadRoads();
+    applySky();
     tick();
   }
   function paintHomeWeather() {
     var wx = document.getElementById("wx-home");
     if (!wx) { if (state.view === "home") renderView(); return; }
     clear(wx);
+    var copy = el("div", { class: "wx-copy" });
     if (state.wx && state.wx.current && state.place) {
-      wx.appendChild(el("div", { class: "temp-hero" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
-      wx.appendChild(el("div", { class: "wx-sub" }, placeLabel(state.place) + " · " + sky(state.wx.current.weather_code)));
+      copy.appendChild(weatherGlyph(state.wx.current.weather_code));
+      copy.appendChild(el("div", { class: "temp-hero" }, Math.round(Number(state.wx.current.temperature_2m)) + "°"));
+      copy.appendChild(el("div", { class: "wx-sub" }, hiLo()));
+      copy.appendChild(el("div", { class: "wx-sub" }, placeLabel(state.place)));
     } else if (state.wxError) {
-      wx.appendChild(el("div", { class: "temp-hero" }, "—"));
-      wx.appendChild(el("div", { class: "wx-sub" }, state.wxError));
+      copy.appendChild(el("div", { class: "temp-hero" }, "—"));
+      copy.appendChild(el("div", { class: "wx-sub" }, state.wxError));
     } else {
-      wx.appendChild(el("div", { class: "temp-hero" }, "…"));
-      wx.appendChild(el("div", { class: "wx-sub" }, "Locating…"));
+      copy.appendChild(el("div", { class: "temp-hero" }, "…"));
+      copy.appendChild(el("div", { class: "wx-sub" }, "Locating…"));
     }
+    wx.appendChild(copy);
+    var thumb = el("div", { class: "mini-radar", id: "mini-radar" });
+    wx.appendChild(thumb);
+    paintMiniRadar();
+    applySky();
+  }
+  function paintMiniRadar() {
+    var box = document.getElementById("mini-radar");
+    if (!box || !state.place || !state.radar) return;
+    var frame = newestPast();
+    if (!frame) return;
+    clear(box);
+    var z = 6;
+    var x = Math.floor(lonToX(state.place.lon, z));
+    var y = Math.floor(latToY(state.place.lat, z));
+    var map = document.createElement("img");
+    map.alt = "";
+    map.src = "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
+    var radar = document.createElement("img");
+    radar.alt = "Radar";
+    radar.src = state.radar.host + frame.path + "/256/" + z + "/" + x + "/" + y + "/2/1_1.png";
+    box.appendChild(map);
+    box.appendChild(radar);
+  }
+  function paintHomeAlerts() {
+    var line = document.getElementById("alert-line");
+    if (!line) return;
+    if (!state.alerts.length) { line.textContent = "No active alerts"; return; }
+    var top = state.alerts[0];
+    line.textContent = top.event + (state.alerts.length > 1 ? " · " + state.alerts.length : "");
+  }
+  function paintHomeCam() {
+    var box = document.getElementById("home-cam");
+    if (!box) return;
+    clear(box);
+    box.appendChild(el("span", { class: "kicker" }, "Road camera"));
+    var cam = state.roadsCameras[0];
+    if (!cam) {
+      box.appendChild(el("strong", null, "Nearest view"));
+      return;
+    }
+    var img = document.createElement("img");
+    img.alt = "";
+    img.src = cam.link + (cam.link.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.floor(Date.now() / 60000);
+    box.appendChild(img);
+    box.appendChild(el("strong", null, clip(cam.name, 42)));
+    box.appendChild(el("span", { class: "tile-sub" }, cam.dist.toFixed(1) + " mi"));
+  }
+  function applySky() {
+    if (!shell) return;
+    var hour = new Date().getHours();
+    var code = state.wx && state.wx.current ? Number(state.wx.current.weather_code) : -1;
+    var mood = hour < 6 || hour >= 21 ? "night" : hour < 10 ? "morning" : hour < 17 ? "day" : "dusk";
+    if (code >= 71 && code < 90) mood += " snow";
+    else if (code >= 51) mood += " rain";
+    else if (code === 0 || code === 1) mood += " clear";
+    shell.className = "sky " + mood;
   }
   function paintHomeNews() {
     var box = document.getElementById("headlines");
@@ -769,6 +854,7 @@
       state.roadsEvents = events.slice(0, 12);
       state.roadsNote = state.roadsCameras.length ? "" : "The road list is here, but it has no camera image links.";
       if (state.view === "roads") renderView();
+      else paintHomeCam();
     }).catch(function () {
       state.roadsCameras = [];
       state.roadsEvents = [];
@@ -1113,6 +1199,7 @@
   function tick() {
     var clock = document.getElementById("clock");
     if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    applySky();
     if (state.feedAt && Date.now() - state.feedAt > 90000 && state.feedStatus === "live") {
       state.feedStatus = "stale";
       renderStatus();
@@ -1341,6 +1428,7 @@
         if (state.radarIndex >= allFrames().length) state.radarIndex = -1;
         var age = document.getElementById("radar-age");
         if (age) age.textContent = radarAgeText();
+        paintMiniRadar();
         if (state.radarPlaying && !state.loopTimer) {
           var seq = loopFrames();
           if (seq.length) state.radarIndex = allFrames().indexOf(seq[0]);
