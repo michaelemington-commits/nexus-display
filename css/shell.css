@@ -63,6 +63,17 @@ textarea { min-height: 160px; resize: vertical; }
 .radar-controls { position: absolute; z-index: 4; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: rgba(0,0,0,.62); border-radius: 14px; padding: 6px; }
 .radar-labels { display: flex; flex-direction: column; color: #fff; font-size: 16px; line-height: 1.2; }
 .wx-attrib { position: absolute; z-index: 4; top: 6px; left: 10px; margin: 0; font-size: 13px; line-height: 1.2; color: #fff; text-shadow: 0 1px 2px #000; }
+.wx-tabs { flex: 0 0 auto; }
+.alert { display: block; width: 100%; text-align: left; border: 0; border-radius: 14px; padding: 12px 14px; min-height: 56px; font-size: 20px; font-weight: 700; color: #111; }
+.alert-red { background: #ff453a; }
+.alert-orange { background: #ff9f0a; }
+.alert-detail { color: #fff; font-size: 18px; }
+.alert-detail p { margin: 8px 0; }
+.voice-card { background: #1c1c1e; border: 1px solid rgba(255,255,255,.16); border-radius: 16px; padding: 14px; margin: 0 0 12px; }
+.voice-card h2 { margin: 0 0 6px; font-size: 26px; }
+.voice-card p { margin: 8px 0; font-size: 18px; }
+.hour { min-width: 96px; font-size: 18px; }
+.day { font-size: 22px; }
 .wx-form .field { flex: 1; }
 .chips, .hours { overflow-x: auto; padding-bottom: 8px; }
 .chip, .hour, .pick, .note { flex: 0 0 auto; }

@@ -46,7 +46,12 @@
     newsBusy: false,
     newsRequest: 0,
     noteId: null,
-    noteError: ""
+    noteError: "",
+    wxTab: "radar",
+    alerts: [],
+    alertOpen: false,
+    voiceResult: "",
+    micResult: ""
   };
   var shell, stage, dock, panel, link, cabin, toastTimer;
   var weatherStarted = false;
@@ -122,7 +127,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.0"));
+    left.appendChild(el("span", { class: "ver" }, "9.1"));
     status.appendChild(left);
     var parked = el("span", { class: "parked" }, "Parked use");
     status.appendChild(parked);
@@ -210,6 +215,10 @@
     if (action === "note-back") { state.noteId = null; renderView(); return; }
     if (action === "note-save") saveNote();
     if (action === "note-delete") deleteNote();
+    if (action === "wx-tab") { state.wxTab = node.getAttribute("data-tab") || "radar"; if (state.view === "weather") renderView(); return; }
+    if (action === "alert") { state.alertOpen = !state.alertOpen; renderView(); return; }
+    if (action === "voice-speak") { testSpeak(); return; }
+    if (action === "voice-mic") { testMic(); return; }
   }
   function navigate(view) {
     hideNotice();
@@ -320,6 +329,7 @@
     }
     hero.appendChild(wx);
     home.appendChild(hero);
+    appendAlert(home);
     var msg = el("button", { class: "card msg", id: "message-card", type: "button", "data-action": "panel" });
     msg.appendChild(el("span", { class: "kicker" }, "Message"));
     msg.appendChild(el("span", { id: "signal-sub" }, state.feed ? clip(state.feed.message, 110) : "Checking announcements…"));
@@ -402,6 +412,7 @@
     form.appendChild(el("button", { class: "btn", type: "submit" }, "Search"));
     form.appendChild(el("button", { class: "btn", type: "button", "data-action": "use-location" }, "Use my location"));
     body.appendChild(form);
+    appendAlert(body);
     if (state.wxBusy) body.appendChild(el("p", { class: "meta" }, "Contacting Open-Meteo…"));
     if (state.wxError) body.appendChild(el("p", { class: "error" }, state.wxError));
     if (state.places.length) {
@@ -422,6 +433,14 @@
       now.appendChild(el("p", { class: "meta" }, bits));
       body.appendChild(now);
     }
+    var tabs = el("div", { class: "chips wx-tabs" });
+    tabs.appendChild(tabBtn("radar", "Radar"));
+    tabs.appendChild(tabBtn("hourly", "Hourly"));
+    tabs.appendChild(tabBtn("daily", "7-Day"));
+    body.appendChild(tabs);
+    if (state.wxTab === "hourly") renderHourly(body);
+    else if (state.wxTab === "daily") renderDaily(body);
+    else {
     var radar = el("div", { class: "radar", id: "radar" });
     radar.appendChild(el("div", { id: "radar-base" }));
     radar.appendChild(el("div", { id: "radar-over" }));
@@ -444,6 +463,7 @@
     attrib.appendChild(el("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "OpenStreetMap"));
     radar.appendChild(attrib);
     body.appendChild(radar);
+    }
     view.appendChild(body);
     stage.appendChild(view);
     layoutRadar();
@@ -570,6 +590,7 @@
     state.zoomOverride = null;
     try { storeSet("nexus8.override", JSON.stringify(state.place)); } catch (e) {}
     loadForecast();
+    loadAlerts();
   }
   function loadForecast() {
     var token = state.locToken;
@@ -577,7 +598,7 @@
     if (!p) return;
     var unit = state.unit === "f" ? "fahrenheit" : "celsius";
     var wind = state.unit === "f" ? "mph" : "kmh";
-    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
     state.wxBusy = true;
     state.wxError = "";
     if (state.view === "weather") renderView();
@@ -588,6 +609,7 @@
         if (!data || !data.current) throw new Error("incomplete");
         state.wx = data;
         state.wxBusy = false;
+        loadAlerts();
         if (state.view === "home") paintHomeWeather();
         else if (state.view === "weather") renderView();
       })
@@ -598,6 +620,93 @@
         if (state.view === "home") paintHomeWeather();
         else if (state.view === "weather") renderView();
       });
+  }
+  function tabBtn(id, label) {
+    return el("button", { class: state.wxTab === id ? "chip is-on" : "chip", type: "button", "data-action": "wx-tab", "data-tab": id }, label);
+  }
+  function appendAlert(parent) {
+    if (!state.alerts.length) return;
+    var top = state.alerts[0];
+    var severe = top.severity === "Extreme" || top.severity === "Severe";
+    var btn = el("button", { class: severe ? "alert alert-red" : "alert alert-orange", type: "button", "data-action": "alert" });
+    var when = top.ends ? " until " + new Date(top.ends).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    btn.appendChild(el("strong", null, top.event + when));
+    if (state.alerts.length > 1) btn.appendChild(el("span", null, " · " + state.alerts.length + " alerts"));
+    parent.appendChild(btn);
+    if (!state.alertOpen) return;
+    var detail = el("div", { class: "alert-detail" });
+    for (var i = 0; i < state.alerts.length && i < 3; i++) {
+      var a = state.alerts[i];
+      detail.appendChild(el("p", null, a.event + (a.headline ? " — " + a.headline : "")));
+      if (a.description) detail.appendChild(el("p", null, clip(a.description, 700)));
+    }
+    detail.appendChild(el("p", { class: "attrib" }, "Source: National Weather Service"));
+    parent.appendChild(detail);
+  }
+  function loadAlerts() {
+    var p = state.place;
+    if (!p) return;
+    var lat = Number(p.lat).toFixed(4);
+    var lon = Number(p.lon).toFixed(4);
+    fetch("https://api.weather.gov/alerts/active?point=" + lat + "," + lon, { headers: { Accept: "application/geo+json" } })
+      .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
+      .then(function (data) {
+        var features = data && data.features ? data.features : [];
+        var rank = { Extreme: 4, Severe: 3, Moderate: 2, Minor: 1 };
+        var next = [];
+        for (var i = 0; i < features.length; i++) {
+          var props = features[i].properties || {};
+          if (!props.event) continue;
+          next.push({
+            event: String(props.event),
+            headline: String(props.headline || ""),
+            description: String(props.description || ""),
+            severity: String(props.severity || ""),
+            ends: props.ends || props.expires || ""
+          });
+        }
+        next.sort(function (a, b) { return (rank[b.severity] || 0) - (rank[a.severity] || 0); });
+        var changed = next.length !== state.alerts.length;
+        if (!changed) {
+          for (var j = 0; j < next.length; j++) if (next[j].event !== state.alerts[j].event) changed = true;
+        }
+        state.alerts = next;
+        if (!next.length) state.alertOpen = false;
+        if (changed && (state.view === "home" || state.view === "weather")) renderView();
+      })
+      .catch(function () {});
+  }
+  function renderHourly(parent) {
+    var hourly = state.wx && state.wx.hourly;
+    if (!hourly || !hourly.time) {
+      parent.appendChild(el("p", { class: "meta" }, "Hourly forecast is still loading."));
+      return;
+    }
+    var row = el("div", { class: "hours" });
+    var start = hourIndex(hourly);
+    for (var i = start; i < start + 12 && i < hourly.time.length; i++) {
+      var cell = el("div", { class: "hour" });
+      cell.appendChild(el("div", null, String(hourly.time[i]).slice(11, 16)));
+      cell.appendChild(el("b", null, Math.round(Number(hourly.temperature_2m[i])) + "°"));
+      if (hourly.precipitation_probability) cell.appendChild(el("div", null, Math.round(Number(hourly.precipitation_probability[i])) + "% rain"));
+      if (hourly.weather_code) cell.appendChild(el("div", null, sky(hourly.weather_code[i])));
+      row.appendChild(cell);
+    }
+    parent.appendChild(row);
+  }
+  function renderDaily(parent) {
+    var daily = state.wx && state.wx.daily;
+    if (!daily || !daily.time) {
+      parent.appendChild(el("p", { class: "meta" }, "The 7-day forecast is still loading."));
+      return;
+    }
+    var n = Math.min(7, daily.time.length);
+    for (var d = 0; d < n; d++) {
+      var row = el("div", { class: "day" });
+      row.appendChild(el("span", null, dayName(daily.time[d]) + " · " + sky(daily.weather_code[d])));
+      row.appendChild(el("span", null, Math.round(Number(daily.temperature_2m_max[d])) + "° / " + Math.round(Number(daily.temperature_2m_min[d])) + "°"));
+      parent.appendChild(row);
+    }
   }
   function renderBriefing() {
     var view = el("section", { class: "view" });
@@ -681,10 +790,64 @@
     view.appendChild(viewHead("Notes"));
     var body = el("div", { class: "view-body" });
     body.appendChild(el("p", { class: "lede" }, "Saved in this browser only. They do not sync."));
+    if (!state.noteId) renderVoiceCard(body);
     if (state.noteId) renderEditor(body);
     else renderNoteList(body);
     view.appendChild(body);
     stage.appendChild(view);
+  }
+  function renderVoiceCard(body) {
+    var card = el("section", { class: "voice-card", id: "voice-card" });
+    card.appendChild(el("h2", null, "Test voice"));
+    card.appendChild(el("p", null, "Checks this browser only. Nothing is saved."));
+    var actions = el("div", { class: "row-actions" });
+    actions.appendChild(el("button", { class: "btn", type: "button", "data-action": "voice-speak" }, "Speak test"));
+    actions.appendChild(el("button", { class: "btn", type: "button", "data-action": "voice-mic" }, "Check microphone"));
+    card.appendChild(actions);
+    card.appendChild(el("p", { id: "voice-result" }, state.voiceResult || "Speech test not run."));
+    card.appendChild(el("p", { id: "mic-result" }, state.micResult || "Microphone test not run."));
+    body.appendChild(card);
+  }
+  function testSpeak() {
+    var synth = window.speechSynthesis;
+    if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+      state.voiceResult = "Speech synthesis is not supported in this browser.";
+      if (state.view === "notes") renderView();
+      return;
+    }
+    state.voiceResult = "Speech synthesis is supported. Speaking now.";
+    if (state.view === "notes") renderView();
+    var utter = new SpeechSynthesisUtterance("NEXUS voice test");
+    utter.onend = function () {
+      state.voiceResult = "Speech synthesis is supported and finished speaking.";
+      if (state.view === "notes") renderView();
+    };
+    utter.onerror = function () {
+      state.voiceResult = "Speech synthesis is present, but speaking failed.";
+      if (state.view === "notes") renderView();
+    };
+    synth.cancel();
+    synth.speak(utter);
+  }
+  function testMic() {
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var recog = Rec ? "Speech recognition is present." : "Speech recognition is not in this browser.";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      state.micResult = recog + " Microphone access is not available.";
+      if (state.view === "notes") renderView();
+      return;
+    }
+    state.micResult = recog + " Asking for the microphone…";
+    if (state.view === "notes") renderView();
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      var tracks = stream.getTracks();
+      for (var i = 0; i < tracks.length; i++) tracks[i].stop();
+      state.micResult = recog + " Microphone is available. Nothing was recorded.";
+      if (state.view === "notes") renderView();
+    }).catch(function () {
+      state.micResult = recog + " Microphone permission was denied or is unavailable. Nothing was recorded.";
+      if (state.view === "notes") renderView();
+    });
   }
   function renderNoteList(body) {
     body.appendChild(el("button", { class: "btn", type: "button", "data-action": "note-new" }, "New note"));
@@ -872,6 +1035,7 @@
       state.zoomOverride = null;
       state.place = { name: "Current location", admin: "", country: "", lat: lat, lon: lon };
       loadForecast();
+      loadAlerts();
       reverseName(lat, lon, token);
     }, function () {
       useKalkaska(token);
@@ -882,6 +1046,7 @@
     state.zoomOverride = null;
     state.place = { name: KALKASKA.name, admin: KALKASKA.admin, country: KALKASKA.country, lat: KALKASKA.lat, lon: KALKASKA.lon };
     loadForecast();
+    loadAlerts();
   }
   function reverseName(lat, lon, token) {
     fetch("https://nominatim.openstreetmap.org/reverse?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon) + "&format=json")
@@ -1208,6 +1373,8 @@
     }, 30000);
     link.init();
     startData();
+    loadAlerts();
+    setInterval(loadAlerts, 300000);
     poll();
     setInterval(poll, 20000);
     window.addEventListener("hashchange", onHash);
