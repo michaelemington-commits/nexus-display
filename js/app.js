@@ -45,6 +45,7 @@
     liveGroups: {},
     liveNotes: {},
     briefId: "",
+    briefFilter: "all",
     speech: "idle",
     quoteBook: {},
     noteId: null,
@@ -134,7 +135,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.8"));
+    left.appendChild(el("span", { class: "ver" }, "9.9"));
     status.appendChild(left);
     status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
@@ -206,11 +207,23 @@
     if (action === "radar-prev") { stepRadar(-1); return; }
     if (action === "radar-next") { stepRadar(1); return; }
     if (action === "brief-open") { state.briefId = node.getAttribute("data-id") || ""; if (state.view === "briefing") renderView(); return; }
+    if (action === "brief-jump") {
+      state.briefId = node.getAttribute("data-id") || "";
+      state.briefFilter = "all";
+      navigate("briefing");
+      return;
+    }
     if (action === "brief-close") { state.briefId = ""; if (state.view === "briefing") renderView(); return; }
+    if (action === "brief-filter") {
+      state.briefFilter = node.getAttribute("data-filter") || "all";
+      state.briefId = "";
+      if (state.view === "briefing") renderView();
+      return;
+    }
     if (action === "brief-play") { playBriefing(); return; }
     if (action === "brief-pause") { pauseBriefing(); return; }
     if (action === "brief-stop") { stopBriefing(); return; }
-    if (action === "brief-retry") { loadBriefing(); loadQuotes(); return; }
+    if (action === "brief-retry" || action === "brief-refresh") { loadBriefing(true); loadQuotes(); return; }
     if (action === "pick-place") {
       var idx = Number(node.getAttribute("data-i"));
       if (state.places[idx]) choosePlace(state.places[idx]);
@@ -397,7 +410,7 @@
   }
   function renderHome() {
     var home = el("div", { class: "home" });
-    home.appendChild(el("div", { class: "ticker", id: "ticker", "aria-label": "Market ticker" }));
+    home.appendChild(el("div", { class: "ticker", id: "ticker", "data-go": "briefing", "aria-label": "Market ticker. Open briefing." }));
     var grid = el("div", { class: "bento" });
     var timeCard = el("div", { class: "card tile tile-clock" });
     timeCard.appendChild(el("div", { class: "clock-xl", id: "clock" }, ""));
@@ -530,8 +543,7 @@
     var picks = homePicks(state.feedItems);
     if (picks.length) {
       picks.forEach(function (item) {
-        var href = safeUrl(item.link);
-        var row = href ? el("a", { class: "headline", href: href, target: "_blank", rel: "noopener noreferrer" }) : el("div", { class: "headline" });
+        var row = el("button", { class: "headline", type: "button", "data-action": "brief-jump", "data-id": item.id });
         row.appendChild(el("small", null, item.short || item.source || "Source"));
         row.appendChild(el("span", null, clip(plainText(item.title), 140)));
         box.appendChild(row);
@@ -995,21 +1007,62 @@
   function normTitle(value) {
     return plainText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   }
+  function storyTokens(title) {
+    var stop = { the: 1, a: 1, an: 1, of: 1, to: 1, and: 1, in: 1, on: 1, for: 1, at: 1, is: 1, as: 1, by: 1, with: 1, from: 1, after: 1, over: 1, into: 1, that: 1, this: 1, its: 1, his: 1, her: 1, says: 1, said: 1, will: 1, have: 1, been: 1, are: 1, was: 1, were: 1, has: 1, had: 1, not: 1, but: 1, who: 1, their: 1, about: 1, more: 1, than: 1, they: 1, them: 1, news: 1, via: 1 };
+    var parts = normTitle(title).split(" ");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) if (parts[i].length > 3 && !stop[parts[i]]) out.push(parts[i]);
+    return out;
+  }
+  function sameStory(a, b) {
+    if (a.length < 2 || b.length < 2) return false;
+    var set = {};
+    var hit = 0;
+    for (var i = 0; i < b.length; i++) set[b[i]] = 1;
+    for (var j = 0; j < a.length; j++) if (set[a[j]]) hit++;
+    var smaller = a.length < b.length ? a.length : b.length;
+    return hit >= 2 && hit / smaller >= 0.6;
+  }
   function dedupeFeed(list) {
     var out = [];
     var seen = [];
+    var tokens = [];
     for (var i = 0; i < list.length; i++) {
       var key = normTitle(list[i] && list[i].title);
+      var words = storyTokens(list[i] && list[i].title);
       if (key.length < 8) continue;
       var dup = false;
       for (var j = 0; j < seen.length; j++) {
-        if (seen[j] === key || (key.length > 28 && (seen[j].indexOf(key) >= 0 || key.indexOf(seen[j]) >= 0))) { dup = true; break; }
+        if (seen[j] === key || (key.length > 28 && (seen[j].indexOf(key) >= 0 || key.indexOf(seen[j]) >= 0)) || sameStory(words, tokens[j])) { dup = true; break; }
       }
       if (dup) continue;
       seen.push(key);
+      tokens.push(words);
       out.push(list[i]);
     }
     return out;
+  }
+  function matchesFilter(item, filter) {
+    if (!filter || filter === "all") return true;
+    if (filter === "world") return item.section === "world" || item.section === "national";
+    if (filter === "local") return item.section === "local";
+    if (filter === "tech") return item.section === "tech";
+    if (filter === "social") return item.section === "social" || item.section === "trends";
+    return true;
+  }
+  function visibleFeed() {
+    var items = state.feedItems || [];
+    if (!state.briefFilter || state.briefFilter === "all") return items;
+    var out = [];
+    for (var i = 0; i < items.length; i++) if (matchesFilter(items[i], state.briefFilter)) out.push(items[i]);
+    return out;
+  }
+  function briefStatusText() {
+    var labels = { all: "All sections", world: "World and national", local: "Michigan", tech: "Tech", social: "Social and trends" };
+    var label = labels[state.briefFilter] || "All sections";
+    if (state.feedBusy) return "Refreshing " + label.toLowerCase() + "…";
+    var age = state.feedAt ? ageLabel({ dated: true, published: new Date(state.feedAt).toISOString() }) : "";
+    return label + (age ? " · news snapshot " + age : "") + ". Play reads this list. Quotes and Bluesky can refresh live.";
   }
   function rebuildFeed() {
     var pack = state.feedPack || { items: [], notes: [] };
@@ -1085,7 +1138,7 @@
     return out;
   }
   function topHeadlines(count) {
-    var items = state.feedItems || [];
+    var items = visibleFeed();
     var out = [];
     var seen = {};
     for (var i = 0; i < items.length && out.length < count; i++) {
@@ -1283,9 +1336,13 @@
         .catch(function () {});
     });
   }
-  function loadBriefing() {
+  function loadBriefing(force) {
     state.feedBusy = true;
-    fetch("data/briefing.json?t=" + Math.floor(Date.now() / 600000))
+    if (state.view === "briefing" && state.speech === "idle") {
+      var status = document.getElementById("brief-status");
+      if (status) status.textContent = briefStatusText();
+    }
+    fetch("data/briefing.json?t=" + (force ? Date.now() : Math.floor(Date.now() / 600000)))
       .then(function (r) { if (!r.ok) throw new Error("bad"); return r.json(); })
       .then(function (data) {
         state.feedPack = data && data.items ? data : { items: [], notes: [] };
@@ -1332,8 +1389,14 @@
       parts.push("Weather. " + placeLabel(state.place) + ", " + Math.round(Number(state.wx.current.temperature_2m)) + " degrees, " + sky(state.wx.current.weather_code) + ".");
     } else parts.push("Weather is not loaded.");
     var headlines = topHeadlines(5);
-    parts.push(headlines.length ? "Headlines." : "No headlines are loaded.");
-    for (var h = 0; h < headlines.length; h++) parts.push("From " + headlines[h].source + ". " + clip(plainText(headlines[h].title), 180) + ".");
+    var scope = state.briefFilter && state.briefFilter !== "all" ? briefStatusText().split(" · ")[0] : "Headlines";
+    parts.push(headlines.length ? scope + "." : "No headlines are loaded.");
+    for (var h = 0; h < headlines.length; h++) {
+      var spoken = "From " + headlines[h].source + ". " + clip(plainText(headlines[h].title), 160);
+      var summary = plainText(headlines[h].summary);
+      if (summary && normTitle(summary).indexOf(normTitle(headlines[h].title)) !== 0 && summary.length > 24) spoken += " " + clip(summary, 140);
+      parts.push(spoken + ".");
+    }
     return parts.join(" ");
   }
   function paintSpeech() {
@@ -1412,6 +1475,25 @@
       controls.appendChild(el("button", { class: "btn", id: "brief-stop", type: "button", "data-action": "brief-stop" }, "Stop"));
     }
     body.appendChild(controls);
+    var filters = el("div", { class: "chips brief-filters", role: "tablist", "aria-label": "Briefing sections" });
+    var choices = [
+      { id: "all", label: "All" },
+      { id: "world", label: "World" },
+      { id: "local", label: "Michigan" },
+      { id: "tech", label: "Tech" },
+      { id: "social", label: "Social" }
+    ];
+    for (var c = 0; c < choices.length; c++) {
+      filters.appendChild(el("button", {
+        class: state.briefFilter === choices[c].id ? "chip is-on" : "chip",
+        type: "button",
+        "data-action": "brief-filter",
+        "data-filter": choices[c].id
+      }, choices[c].label));
+    }
+    filters.appendChild(el("button", { class: "chip", type: "button", "data-action": "brief-refresh" }, state.feedBusy ? "Refreshing" : "Refresh"));
+    body.appendChild(filters);
+    body.appendChild(el("p", { class: "brief-status", id: "brief-status" }, briefStatusText()));
     var open = state.briefId ? findBrief(state.briefId) : null;
     if (open) {
       body.appendChild(el("button", { class: "btn", type: "button", "data-action": "brief-close" }, "Back to briefing"));
@@ -1446,7 +1528,8 @@
         body.appendChild(el("p", { class: "error" }, state.feedError));
         body.appendChild(el("button", { class: "btn", type: "button", "data-action": "brief-retry" }, "Try again"));
       }
-      var list = diverseList(state.feedItems, 24);
+      var list = diverseList(visibleFeed(), 24);
+      if (!list.length) body.appendChild(el("p", { class: "meta" }, "Nothing in this section yet."));
       for (var i = 0; i < list.length; i++) {
         var item = list[i];
         var button = el("button", { class: "story feed-card", type: "button", "data-action": "brief-open", "data-id": item.id });

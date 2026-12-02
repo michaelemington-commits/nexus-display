@@ -86,7 +86,13 @@ test("ticker, mixed briefing, and spoken briefing", async ({ page }) => {
     cw: document.documentElement.clientWidth
   }));
   expect(box.sw).toBeLessThanOrEqual(box.cw + 1);
-  await page.locator("#dock").getByRole("button", { name: "Briefing" }).click();
+  await page.locator("#headlines .headline").first().click();
+  await expect(page.getByRole("heading", { name: "Briefing" })).toBeVisible();
+  await expect(page.locator(".feed-detail")).toBeVisible();
+  await page.getByRole("button", { name: "Back to briefing" }).click();
+  await page.getByRole("button", { name: "Michigan", exact: true }).click();
+  await expect(page.locator("#brief-status")).toContainText("Michigan");
+  await page.getByRole("button", { name: "All", exact: true }).click();
   await expect(page.getByRole("button", { name: "Play briefing" })).toBeVisible();
   await expect(page.locator(".feed-card").first()).toBeVisible();
   await page.getByRole("button", { name: "Play briefing" }).click();

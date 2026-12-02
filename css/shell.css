@@ -498,7 +498,11 @@ select.field { color: var(--ink); }
 #shell .quote.down { color: #ff453a; }
 #shell .feed-snip { color: #d5d8e0; font-size: 16px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #shell .source-notes summary { min-height: 56px; display: flex; align-items: center; font-size: 18px; font-weight: 750; cursor: pointer; }
-#shell .brief-controls { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+#shell .brief-controls { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
+#shell .brief-filters { margin: 0 0 6px; flex-wrap: nowrap; }
+#shell .brief-status { margin: 0 0 8px; font-size: 16px; }
+#shell .home .ticker { cursor: pointer; }
+#shell .tile-news button.headline { width: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; }
 #shell .brief-controls .btn { min-height: 64px; }
 #shell .brief-controls .primary { flex: 1; font-size: 22px; font-weight: 750; }
 #shell .feed-card {
