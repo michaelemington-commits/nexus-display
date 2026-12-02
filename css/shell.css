@@ -481,7 +481,7 @@ select.field { color: var(--ink); }
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
-  height: 36px;
+  height: 40px;
   margin: 0 0 8px;
   overflow: hidden;
   border-radius: 999px;
@@ -490,13 +490,14 @@ select.field { color: var(--ink); }
   display: flex;
   align-items: center;
 }
-#shell .ticker-track { display: flex; width: max-content; animation: ticker-move 48s linear infinite; }
-#shell .ticker-group { display: flex; align-items: center; gap: 22px; padding-right: 22px; }
-@keyframes ticker-move { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-#shell .quote, #shell .quote-meta { font-size: 16px; font-weight: 700; white-space: nowrap; }
-#shell .quote-meta { color: #d5d8e0; font-weight: 650; }
+#shell .ticker-bar { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 0 14px; }
+#shell .ticker-row { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; }
+#shell .quote, #shell .quote-meta { font-size: 16px; font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#shell .quote-meta { flex: 0 0 auto; color: #d5d8e0; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; }
 #shell .quote.up { color: #30d158; }
 #shell .quote.down { color: #ff453a; }
+#shell .feed-snip { color: #d5d8e0; font-size: 16px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#shell .source-notes summary { min-height: 56px; display: flex; align-items: center; font-size: 18px; font-weight: 750; cursor: pointer; }
 #shell .brief-controls { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
 #shell .brief-controls .btn { min-height: 64px; }
 #shell .brief-controls .primary { flex: 1; font-size: 22px; font-weight: 750; }
@@ -525,6 +526,9 @@ select.field { color: var(--ink); }
 #shell .source-notes h2 { margin: 8px 0; font-size: 18px; }
 #shell .source-notes p { margin: 0 0 8px; color: #d5d8e0; font-size: 15px; line-height: 1.35; }
 #shell .tile-news .headline { grid-template-columns: 108px minmax(0, 1fr); }
-@media (prefers-reduced-motion: reduce) {
-  #shell .ticker-track { animation: none; }
+@media (max-width: 700px) {
+  #shell .ticker { height: auto; min-height: 40px; }
+  #shell .ticker-bar { flex-wrap: wrap; padding: 6px 10px; }
+  #shell .ticker-row { flex-wrap: wrap; justify-content: flex-start; }
+  #shell .quote { font-size: 14px; }
 }

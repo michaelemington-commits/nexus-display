@@ -134,7 +134,7 @@
     var status = el("header", { class: "status" });
     var left = el("div");
     left.appendChild(el("span", { class: "brand" }, "NEXUS"));
-    left.appendChild(el("span", { class: "ver" }, "9.7"));
+    left.appendChild(el("span", { class: "ver" }, "9.8"));
     status.appendChild(left);
     status.appendChild(el("span", { class: "parked-mark", title: "Parked use. This page cannot see if the car is moving.", "aria-label": "Parked use" }, "P"));
     var feed = el("div", { class: "feed", "aria-live": "polite" });
@@ -324,6 +324,25 @@
     list.push({ id: id, title: clip(item.value.split(/\r?\n/)[0], 64), body: item.value, updated: Date.now() });
     writeNotes(list);
   }
+  function placeInstant(iso) {
+    var offset = state.wx && typeof state.wx.utc_offset_seconds === "number" ? state.wx.utc_offset_seconds : null;
+    var match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || "");
+    if (!match || offset == null) return NaN;
+    return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5])) - offset * 1000;
+  }
+  function isNight() {
+    var daily = state.wx && state.wx.daily;
+    if (daily && daily.sunrise && daily.sunset) {
+      var rise = placeInstant(daily.sunrise[0]);
+      var set = placeInstant(daily.sunset[0]);
+      if (isFinite(rise) && isFinite(set)) {
+        var now = Date.now();
+        return now < rise || now >= set;
+      }
+    }
+    var hour = new Date().getHours();
+    return hour < 6 || hour >= 20;
+  }
   function weatherGlyph(code) {
     var svg = document.createElementNS(NS, "svg");
     svg.setAttribute("viewBox", "0 0 64 64");
@@ -339,7 +358,10 @@
     var snow = code >= 71 && code < 90;
     var rain = code >= 51 && code < 71 || code >= 80 && code < 90;
     var cloud = code >= 1;
-    if (!cloud || code <= 2) {
+    var night = isNight();
+    if (night && code <= 2) {
+      add("path", { d: "M46 12c-11 3-20 13-20 20s9 17 20 20c-13-4-22-13-22-20s9-16 22-20z", fill: "#f4f1e8" });
+    } else if (!night && (!cloud || code <= 2)) {
       add("circle", { cx: "26", cy: "26", r: "10", fill: "#ffd60a" });
       for (var i = 0; i < 8; i++) {
         var angle = i * Math.PI / 4;
@@ -434,6 +456,7 @@
     wx.appendChild(thumb);
     paintMiniRadar();
     applySky();
+    state.nightShown = isNight();
   }
   function paintMiniRadar() {
     var box = document.getElementById("mini-radar");
@@ -733,7 +756,7 @@
     if (!p) return;
     var unit = state.unit === "f" ? "fahrenheit" : "celsius";
     var wind = state.unit === "f" ? "mph" : "kmh";
-    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(p.lat) + "&longitude=" + encodeURIComponent(p.lon) + "&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=7&temperature_unit=" + unit + "&wind_speed_unit=" + wind;
     state.wxBusy = true;
     state.wxError = "";
     if (state.view === "weather") renderView();
@@ -1002,7 +1025,11 @@
       }
     }
     items = dedupeFeed(items);
+    var sectionRank = { world: 0, national: 1, local: 2, tech: 3, social: 4, trends: 5 };
     items.sort(function (a, b) {
+      var rankA = sectionRank[a.section] == null ? 6 : sectionRank[a.section];
+      var rankB = sectionRank[b.section] == null ? 6 : sectionRank[b.section];
+      if (rankA !== rankB) return rankA - rankB;
       return (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0);
     });
     state.feedItems = items;
@@ -1036,12 +1063,26 @@
     }
     take("world");
     take("local");
-    take("social");
+    take("national");
     if (picks.length < 3) take("tech");
-    if (picks.length < 3) take("national");
+    if (picks.length < 3) take("social");
     if (picks.length < 3) take("trends");
     if (picks.length < 3) take("");
     return picks.slice(0, 3);
+  }
+  function diverseList(items, limit) {
+    var out = [];
+    var seen = {};
+    var extra = [];
+    for (var i = 0; i < items.length; i++) {
+      var source = items[i].source || "";
+      if (seen[source]) { extra.push(items[i]); continue; }
+      seen[source] = 1;
+      out.push(items[i]);
+      if (out.length >= limit) return out;
+    }
+    for (var j = 0; j < extra.length && out.length < limit; j++) out.push(extra[j]);
+    return out;
   }
   function topHeadlines(count) {
     var items = state.feedItems || [];
@@ -1092,14 +1133,23 @@
     else bits.push("Crypto unavailable");
     return bits.join(" · ");
   }
+  function tickerBadge() {
+    var stocks = state.quoteBook.stocks;
+    var when = stocks && stocks.asOf ? String(stocks.asOf) : "";
+    var match = when.match(/(\d{1,2}\/\d{1,2})/);
+    return "Delayed" + (match ? " " + match[1] : "");
+  }
   function quoteNode(q) {
     var pct = Number(q.changePct);
     var cls = "quote";
     if (pct > 0.05) cls += " up";
     else if (pct < -0.05) cls += " down";
     var sign = pct > 0 ? "+" : "";
-    var name = q.kind === "24h" ? q.symbol + " 24h" : q.symbol;
-    return el("span", { class: cls }, name + " " + money(q.price) + " " + sign + pct.toFixed(2) + "%");
+    var digits = Math.abs(Number(q.price)) >= 1000 ? 0 : 2;
+    var price = Number(q.price).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    var node = el("span", { class: cls }, q.symbol + " " + price + " " + sign + pct.toFixed(1) + "%");
+    node.setAttribute("title", q.kind === "24h" ? "CoinGecko change over the last 24 hours" : "Delayed session change");
+    return node;
   }
   function paintTicker() {
     var box = document.getElementById("ticker");
@@ -1109,19 +1159,15 @@
     var sig = note + "|" + quotes.map(function (q) { return q.symbol + ":" + q.price + ":" + q.changePct + ":" + q.live; }).join(",");
     if (box.getAttribute("data-sig") === sig) return;
     box.setAttribute("data-sig", sig);
+    box.setAttribute("aria-label", note + (quotes.length ? ". " + quotes.map(function (q) { return q.symbol + " " + Number(q.changePct).toFixed(1) + " percent"; }).join(", ") : ""));
     clear(box);
-    var track = el("div", { class: "ticker-track" });
-    function fill(hidden) {
-      var group = el("div", { class: "ticker-group" });
-      if (hidden) group.setAttribute("aria-hidden", "true");
-      group.appendChild(el("span", { class: "quote-meta" }, note));
-      if (!quotes.length) group.appendChild(el("span", { class: "quote-meta" }, "Quotes are not loaded"));
-      for (var i = 0; i < quotes.length; i++) group.appendChild(quoteNode(quotes[i]));
-      track.appendChild(group);
-    }
-    fill(false);
-    fill(true);
-    box.appendChild(track);
+    var bar = el("div", { class: "ticker-bar" });
+    bar.appendChild(el("span", { class: "quote-meta", title: note }, quotes.length ? tickerBadge() : "Quotes"));
+    var row = el("div", { class: "ticker-row" });
+    if (!quotes.length) row.appendChild(el("span", { class: "quote-meta" }, "Not loaded"));
+    for (var i = 0; i < quotes.length; i++) row.appendChild(quoteNode(quotes[i]));
+    bar.appendChild(row);
+    box.appendChild(bar);
   }
   function quoteNumber(value) {
     var n = Number(String(value == null ? "" : value).replace(/[^0-9.+-]/g, ""));
@@ -1400,7 +1446,7 @@
         body.appendChild(el("p", { class: "error" }, state.feedError));
         body.appendChild(el("button", { class: "btn", type: "button", "data-action": "brief-retry" }, "Try again"));
       }
-      var list = state.feedItems.slice(0, 24);
+      var list = diverseList(state.feedItems, 24);
       for (var i = 0; i < list.length; i++) {
         var item = list[i];
         var button = el("button", { class: "story feed-card", type: "button", "data-action": "brief-open", "data-id": item.id });
@@ -1409,10 +1455,15 @@
         line.appendChild(el("span", null, ageLabel(item) + (item.live ? " · live" : " · cached")));
         button.appendChild(line);
         button.appendChild(el("strong", null, clip(plainText(item.title), 180)));
+        var summary = plainText(item.summary);
+        var titleKey = normTitle(item.title);
+        if (summary && normTitle(summary).indexOf(titleKey) !== 0 && summary.length > 24) {
+          button.appendChild(el("span", { class: "feed-snip" }, clip(summary, 120)));
+        }
         body.appendChild(button);
       }
-      var notes = el("div", { class: "source-notes" });
-      notes.appendChild(el("h2", null, "What actually loaded"));
+      var notes = el("details", { class: "source-notes" });
+      notes.appendChild(el("summary", null, "What actually loaded"));
       var report = state.feedNotes || [];
       if (!report.length) notes.appendChild(el("p", null, "The source report has not arrived yet."));
       for (var r = 0; r < report.length; r++) {
@@ -1635,6 +1686,7 @@
     var clock = document.getElementById("clock");
     if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     applySky();
+    if (state.view === "home" && state.wx && isNight() !== state.nightShown) paintHomeWeather();
     if (state.feedAt && Date.now() - state.feedAt > 90000 && state.feedStatus === "live") {
       state.feedStatus = "stale";
       renderStatus();
